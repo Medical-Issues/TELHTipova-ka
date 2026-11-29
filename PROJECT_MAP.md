@@ -60,7 +60,9 @@ migrate-all-to-mongodb.js  # migrace JSON → MongoDB
 | Admin routy (import, lock, sezóny, export) | `routes/admin.js` |
 | Přihlášení / registrace | `routes/auth.js` |
 | Tipování zápasů (`/tip`, `/table-tip`) | `routes/user.js` |
-| Detail zápasu (modal) | API `/api/match-detail` v `routes/user.js` + `openMatchDetailModal` v `public/js/match-tips.js` |
+| Detail zápasu (modal) | API `/api/match-detail` v `routes/user.js` + `openMatchDetailModal` v `public/js/match-tips.js` (akceptuje `opts.liga/season/showMainLink`) |
+| FAQ (uživatel + admin) | `/faq` v `routes/user.js`, `/admin/faq*` v `routes/admin.js`, kolekce `Faq` v `mongoDataAccess.js` |
+| Kalendář zápasů | `/calendar` v `routes/user.js` – měsíc, tečky lig, legenda, detail dne s `openMatchDetailModal` |
 | Profil uživatele / H2H modal | API `/api/user-profile-h2h` + `/api/recent-activity` v `routes/user.js` + modaly v `public/js/match-tips.js` |
 | Odpočet uzávěrky tipování | `data-deadline-epoch` v řádcích zápasů (`routes/user.js`) + `updateMatchDeadlines` v `match-tips.js` + `.match-deadline` v CSS |
 | Sdílení exportovaných obrázků | `shareExportImage` v exporter scriptu (`routes/user.js`) — Web Share API → clipboard → download |
