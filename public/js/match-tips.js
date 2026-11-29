@@ -408,7 +408,7 @@ window.openMatchDetailModal = function(matchId, opts) {
             return res.json();
         })
         .then(data => {
-            const { match, myTip, isStarted, h2h } = data;
+            const { match, myTip, isStarted, h2h, h2hOther } = data;
             const m = match;
 
             const badges = [];
@@ -461,11 +461,11 @@ window.openMatchDetailModal = function(matchId, opts) {
                     </div>`;
             }
 
-            let h2hHtml = '';
-            if (h2h && h2h.matches && h2h.matches.length > 0) {
-                const st = h2h.stats || {};
-                h2hHtml = `
-                    <div class="modal-section-title">Vzájemná střetnutí (H2H)</div>
+            const renderH2hBlock = (h2hData, title) => {
+                if (!h2hData || !h2hData.matches || h2hData.matches.length === 0) return '';
+                const st = h2hData.stats || {};
+                return `
+                    <div class="modal-section-title">${title}</div>
                     <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-bottom: 12px;">
                         <span style="background: rgba(255,255,255,0.06); border-radius: 8px; padding: 4px 10px; font-size: 11px; color: var(--text-muted);">Celkem: <strong style="color:#fff;">${st.total || 0}</strong></span>
                         <span style="background: rgba(255,255,255,0.06); border-radius: 8px; padding: 4px 10px; font-size: 11px; color: var(--text-muted);">${escapeHtmlClient(m.homeName)}: <strong style="color:#fff;">${st.homeWins || 0}</strong> výher</span>
@@ -474,9 +474,9 @@ window.openMatchDetailModal = function(matchId, opts) {
                         <span style="background: rgba(255,255,255,0.06); border-radius: 8px; padding: 4px 10px; font-size: 11px; color: var(--text-muted);">Ø gólů: <strong style="color:#fff;">${st.avgGoals || '0.00'}</strong></span>
                     </div>
                     <div style="margin-bottom: 10px;">
-                        ${h2h.matches.map(h => {
-                            const homeWon = h.winnerTeamId != null && String(h.winnerTeamId) === String(h.homeTeamId);
-                            const awayWon = h.winnerTeamId != null && String(h.winnerTeamId) === String(h.awayTeamId);
+                        ${h2hData.matches.map(h => {
+                            const homeWon = h.winnerSide === 'home';
+                            const awayWon = h.winnerSide === 'away';
                             const hasSeries = h.isPlayoff && h.playedMatches && h.playedMatches.length > 0;
                             const seriesId = 'h2h-series-' + h.id;
                             let seriesRows = '';
@@ -500,7 +500,7 @@ window.openMatchDetailModal = function(matchId, opts) {
                             return `
                             <div>
                                 <div style="display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: rgba(255,255,255,0.03); border-radius: 6px; margin-bottom: 4px; font-size: 12px;">
-                                    <span style="color: var(--text-dim); min-width: 85px; font-size: 10px;">${h.date ? h.date.replace('T', ' ') : ''}<br><span style="font-size: 9px; opacity: 0.8;">${h.season || ''}${h.isPlayoff ? ' · Playoff' : ' · Zákl.'}</span></span>
+                                    <span style="color: var(--text-dim); min-width: 85px; font-size: 10px;">${h.date ? h.date.replace('T', ' ') : ''}<br><span style="font-size: 9px; opacity: 0.8;">${h.season || ''}${h.liga ? ' · ' + escapeHtmlClient(h.liga) : ''}${h.isPlayoff ? ' · Playoff BO' + (h.bo || 1) : ' · Zákl.'}</span></span>
                                     <img src="${h.homeLogo}" alt="" style="width: 18px; height: 18px; object-fit: contain;">
                                     <span style="flex: 1; text-align: right; ${homeWon ? 'color: #fff; font-weight: 700;' : 'color: var(--text-dim);'}">${escapeHtmlClient(h.homeName)}</span>
                                     <span style="font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #fff; margin: 0 6px;">${h.score}</span>
@@ -512,7 +512,10 @@ window.openMatchDetailModal = function(matchId, opts) {
                             </div>`;
                         }).join('')}
                     </div>`;
-            }
+            };
+
+            const h2hHtml = renderH2hBlock(h2h, 'Vzájemná střetnutí (H2H)');
+            const h2hOtherHtml = renderH2hBlock(h2hOther, 'Ostatní soutěže');
 
             container.innerHTML = `
                 <div class="app-modal-card" onclick="event.stopPropagation()">
@@ -537,6 +540,7 @@ window.openMatchDetailModal = function(matchId, opts) {
                     ${myTipHtml}
                     ${seriesHtml}
                     ${h2hHtml}
+                    ${h2hOtherHtml}
 
                     ${opts && opts.showMainLink ? `
                     <div style="text-align: center; margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.08);">

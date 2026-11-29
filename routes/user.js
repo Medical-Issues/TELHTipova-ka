@@ -8,7 +8,7 @@ const {
     getLeagueStatusData, getTableTipsData, checkAndApplyTableTipsLockers,
     generateTimeWidget, getAllowedLeagues, createMatchImage, logUserAction, renderErrorHtml
 } = require("../utils/fileUtils");
-const { Users, Matches, TableTips, ChosenSeason, Players, Settings, Teams, Faq} = require('../utils/mongoDataAccess');
+const { Users, Matches, TableTips, ChosenSeason, Players, Settings, Teams, Faq, TeamLinks} = require('../utils/mongoDataAccess');
 const { buildStatisticsBoard } = require('../utils/statisticsBoard');
 const { getStandingsCriteria, rankTeams } = require('../utils/standings');
 
@@ -1223,7 +1223,7 @@ router.get('/', requireLogin, async (req, res) => {
 <title>Tipovačka</title>
 <link rel="stylesheet" href="/css/modern-design.css?v=match-detail-20261129f" />
 <script src="/js/version-notification.js"></script>
-<script src="/js/match-tips.js?v=h2h-fix7-20261129"></script>
+<script src="/js/match-tips.js?v=match-detail-20261129g"></script>
 <link rel="icon" href="/images/logo.png">
 </head>
 ${renderNotificationScript(req.session.csrfToken || '')}
@@ -1994,7 +1994,7 @@ router.get('/history/a', requireLogin, async (req, res) => {
 <title>Tipovačka – Historie ${selectedLiga} ${selectedSeason}</title>
 <link rel="stylesheet" href="/css/modern-design.css" />
 <script src="/js/version-notification.js"></script>
-<script src="/js/match-tips.js?v=h2h-fix7-20261129"></script>
+<script src="/js/match-tips.js?v=match-detail-20261129g"></script>
 <link rel="icon" href="/images/logo.png">
 </head>
 ${typeof renderNotificationScript === 'function' ? renderNotificationScript(req.session?.csrfToken || '') : ''}
@@ -2286,7 +2286,7 @@ function toggleSeriesDetails(btn) {
         </div>
     </td>
         <td class="vs">
-        <div class="vs-inner vs-history">
+        <div class="vs-inner vs-history" onclick="openMatchDetailModal('${escapeHtmlGlobal(String(match.id))}', { liga: '${escapeHtmlGlobal(selectedLiga)}', season: '${escapeHtmlGlobal(selectedSeason)}' })" title="Detail zápasu" role="button" tabindex="0" style="cursor: pointer;">
             <span class="match-vs">${match.result?.scoreHome ?? 0}:${match.result?.scoreAway ?? 0}</span>
             ${isOvertimeOrShooting ? `<span class="vs-ot">pp/sn</span>` : ''}
             ${matchTime ? `<span class="match-time">${matchTime}</span>` : ''}
@@ -6332,7 +6332,7 @@ router.get('/calendar', requireLogin, async (req, res) => {
 <title>Kalendář – Tipovačka</title>
 <link rel="stylesheet" href="/css/modern-design.css?v=match-detail-20261129f" />
 <script src="/js/version-notification.js"></script>
-<script src="/js/match-tips.js?v=h2h-fix7-20261129"></script>
+<script src="/js/match-tips.js?v=match-detail-20261129g"></script>
 <link rel="icon" href="/images/logo.png">
 <style>
     .calendar-page { max-width: none; width: 100%; padding: 24px 16px 60px; }
@@ -6446,21 +6446,56 @@ router.get('/api/match-detail', requireLogin, async (req, res) => {
         const isStarted = match.locked === true || match.postponed || Boolean(matchStartPrague && matchStartPrague <= currentPragueTimeISO);
         const deadlineEpoch = (!isStarted && matchStartPrague) ? pragueWallTimeToEpoch(matchStartPrague) : null;
 
-        // Vzájemná střetnutí (H2H) – všechny odehrané zápasy obou týmů v dané lize napříč sezónami
+        // Párování týmů napříč ligami/sezónami (TeamLinks) – ekvivalentní ID
+        const teamLinks = await TeamLinks.findAll().catch(() => []);
+        const linkGroups = (Array.isArray(teamLinks) ? teamLinks : [])
+            .map(g => (g.teamIds || []).map(String))
+            .filter(ids => ids.length >= 2);
+        const eqHome = new Set([String(match.homeTeamId)]);
+        const eqAway = new Set([String(match.awayTeamId)]);
+        linkGroups.forEach(ids => {
+            const hasHome = ids.includes(String(match.homeTeamId));
+            const hasAway = ids.includes(String(match.awayTeamId));
+            if (hasHome && !hasAway) ids.forEach(id => eqHome.add(id));
+            if (hasAway && !hasHome) ids.forEach(id => eqAway.add(id));
+        });
+        const setsOverlap = [...eqHome].some(id => eqAway.has(id));
+        const inSet = (id, set) => set.has(String(id));
+        const isH2HPair = (m) => {
+            if (setsOverlap) return false;
+            const h = String(m.homeTeamId), a = String(m.awayTeamId);
+            return (inSet(h, eqHome) && inSet(a, eqAway)) || (inSet(h, eqAway) && inSet(a, eqHome));
+        };
+        const winnerSideOf = (m) => {
+            if (!m.result || !m.result.winner) return null;
+            const winningTeamId = m.result.winner === 'home' ? m.homeTeamId : m.awayTeamId;
+            if (inSet(winningTeamId, eqHome)) return 'home';
+            if (inSet(winningTeamId, eqAway)) return 'away';
+            return null;
+        };
+        const sortDesc = (a, b) => String(b.datetime || b.date || '').localeCompare(String(a.datetime || a.date || ''));
+
+        // H2H ve vybrané lize (respektuje párování)
         const h2hMatches = allMatches
             .filter(m => String(m.liga) === String(selectedLiga) && m.result &&
-                String(m.id) !== String(match.id) &&
-                [String(m.homeTeamId), String(m.awayTeamId)].includes(String(match.homeTeamId)) &&
-                [String(m.homeTeamId), String(m.awayTeamId)].includes(String(match.awayTeamId)))
-            .sort((a, b) => String(b.datetime || b.date || '').localeCompare(String(a.datetime || a.date || '')));
+                String(m.id) !== String(match.id) && isH2HPair(m))
+            .sort(sortDesc);
 
-        const h2hList = h2hMatches.slice(0, 6).map(m => {
+        // H2H z ostatních lig (spárované týmy) – bonus, max 20 nejnovějších
+        const h2hOtherMatches = allMatches
+            .filter(m => String(m.liga) !== String(selectedLiga) && m.result &&
+                String(m.id) !== String(match.id) && isH2HPair(m))
+            .sort(sortDesc)
+            .slice(0, 20);
+
+        const buildH2HList = (matches, limit) => matches.slice(0, limit).map(m => {
             const hm = allTeams.find(t => String(t.id) === String(m.homeTeamId));
             const am = allTeams.find(t => String(t.id) === String(m.awayTeamId));
             return {
                 id: m.id,
                 date: toPragueDateTime(m.datetime || m.date),
                 season: m.season,
+                liga: m.liga,
                 isPlayoff: !!m.isPlayoff,
                 bo: m.bo || 1,
                 homeTeamId: m.homeTeamId,
@@ -6470,6 +6505,7 @@ router.get('/api/match-detail', requireLogin, async (req, res) => {
                 homeLogo: hm?.logo ? `/logoteamu/${hm.logo}` : '/images/logo.png',
                 awayLogo: am?.logo ? `/logoteamu/${am.logo}` : '/images/logo.png',
                 score: `${m.result.scoreHome}:${m.result.scoreAway}${m.result.ot ? 'p' : ''}`,
+                winnerSide: winnerSideOf(m),
                 winnerTeamId: m.result.winner === 'home' ? m.homeTeamId : (m.result.winner === 'away' ? m.awayTeamId : null),
                 playedMatches: (m.playedMatches || []).map(pm => ({
                     scoreHome: pm.scoreHome,
@@ -6480,26 +6516,50 @@ router.get('/api/match-detail', requireLogin, async (req, res) => {
             };
         });
 
-        let h2hStats = null;
-        if (h2hMatches.length > 0) {
-            let homeWins = 0, awayWins = 0, draws = 0, totalGoals = 0;
-            h2hMatches.forEach(m => {
-                const sH = m.result.scoreHome || 0;
-                const sA = m.result.scoreAway || 0;
-                totalGoals += sH + sA;
-                if (sH === sA) { draws++; return; }
-                const winnerTeamId = m.result.winner === 'home' ? m.homeTeamId : m.awayTeamId;
-                if (String(winnerTeamId) === String(match.homeTeamId)) homeWins++;
-                else if (String(winnerTeamId) === String(match.awayTeamId)) awayWins++;
+        // Pro statistiky rozbalíme playoff série na jednotlivé odehrané zápasy
+        const computeH2HStats = (matches) => {
+            const entries = [];
+            matches.forEach(m => {
+                if (m.isPlayoff && m.playedMatches && m.playedMatches.length > 0) {
+                    m.playedMatches.forEach(pm => entries.push({ m, pm }));
+                } else {
+                    entries.push({ m, pm: null });
+                }
             });
-            h2hStats = {
-                total: h2hMatches.length,
+            if (entries.length === 0) return null;
+            let homeWins = 0, awayWins = 0, draws = 0, totalGoals = 0;
+            entries.forEach(({ m, pm }) => {
+                let sH, sA, winnerTeamId;
+                if (pm) {
+                    // scoreHome/scoreAway jsou vždy v orientaci zápasu (sideSwap je jen vizuální)
+                    sH = pm.scoreHome || 0;
+                    sA = pm.scoreAway || 0;
+                    totalGoals += sH + sA;
+                    if (sH === sA) { draws++; return; }
+                    winnerTeamId = sH > sA ? m.homeTeamId : m.awayTeamId;
+                } else {
+                    sH = m.result.scoreHome || 0;
+                    sA = m.result.scoreAway || 0;
+                    totalGoals += sH + sA;
+                    if (sH === sA) { draws++; return; }
+                    winnerTeamId = m.result.winner === 'home' ? m.homeTeamId : m.awayTeamId;
+                }
+                if (inSet(winnerTeamId, eqHome)) homeWins++;
+                else if (inSet(winnerTeamId, eqAway)) awayWins++;
+            });
+            return {
+                total: entries.length,
                 homeWins,
                 awayWins,
                 draws,
-                avgGoals: (totalGoals / h2hMatches.length).toFixed(2)
+                avgGoals: (totalGoals / entries.length).toFixed(2)
             };
-        }
+        };
+
+        const h2hList = buildH2HList(h2hMatches, 6);
+        const h2hStats = computeH2HStats(h2hMatches);
+        const h2hOtherList = buildH2HList(h2hOtherMatches, 20);
+        const h2hOtherStats = computeH2HStats(h2hOtherMatches);
 
         res.json({
             match: {
@@ -6523,7 +6583,8 @@ router.get('/api/match-detail', requireLogin, async (req, res) => {
             myTip,
             isStarted,
             deadlineEpoch,
-            h2h: { stats: h2hStats, matches: h2hList }
+            h2h: { stats: h2hStats, matches: h2hList },
+            h2hOther: h2hOtherList.length ? { stats: h2hOtherStats, matches: h2hOtherList } : null
         });
     } catch (err) {
         console.error('Chyba v /api/match-detail:', err);

@@ -266,6 +266,8 @@ const Tips = new MongoDataAccess('tips');
 const Players = new MongoDataAccess('players');
 const AuditLogs = new MongoDataAccess('auditLogs');
 const Faq = new MongoDataAccess('faq');
+const TeamLinks = new MongoDataAccess('teamLinks');
+const TeamLinkExclusions = new MongoDataAccess('teamLinkExclusions');
 
 module.exports = {
     Users,
@@ -285,5 +287,7 @@ module.exports = {
     Tips,
     Players,
     AuditLogs,
-    Faq
+    Faq,
+    TeamLinks,
+    TeamLinkExclusions
 };

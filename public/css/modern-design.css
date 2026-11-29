@@ -7390,3 +7390,31 @@ button.pb-card-hit:focus-visible { outline: 2px solid var(--primary); outline-of
 .exporter-share-btn:hover {
     filter: brightness(1.1);
 }
+
+/* ===== Admin: Párování týmů (/admin/team-links) ===== */
+.tl-wrap { max-width: 1100px; margin: 0 auto; padding: 24px 16px 60px; }
+.tl-wrap h1 { font-size: 22px; font-weight: 800; color: #fff; margin: 0 0 6px; }
+.tl-wrap .tl-sub { color: var(--text-muted, #888); font-size: 13px; margin-bottom: 20px; }
+.tl-groups { display: flex; flex-direction: column; gap: 10px; margin-bottom: 28px; }
+.tl-group { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--bg-surface, #1a1a1a); border: 1px solid var(--border-subtle, #2a2a2a); border-radius: 10px; padding: 10px 14px; flex-wrap: wrap; }
+.tl-group__members { display: flex; flex-wrap: wrap; gap: 6px; }
+.tl-member { background: rgba(255,255,255,0.07); border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 600; color: #fff; }
+.tl-add { background: var(--bg-surface, #1a1a1a); border: 1px solid var(--border-subtle, #2a2a2a); border-radius: 12px; padding: 16px; }
+.tl-add h2 { font-size: 16px; font-weight: 800; color: #fff; margin: 0 0 12px; }
+.tl-season { margin-bottom: 10px; border: 1px solid var(--border-subtle, #2a2a2a); border-radius: 10px; background: var(--bg-surface, #1a1a1a); }
+.tl-season summary { padding: 10px 14px; font-weight: 700; color: #fff; cursor: pointer; }
+.tl-liga { padding: 0 14px 10px; }
+.tl-liga__title { font-size: 12px; font-weight: 800; color: var(--primary, #ff5500); text-transform: uppercase; letter-spacing: 0.4px; margin: 6px 0 6px; }
+.tl-liga__teams { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 12px; }
+.tl-team { --tlc: #ff5500; display: flex; align-items: center; gap: 8px; font-size: 13px; color: #ddd; padding: 3px 6px; cursor: pointer; border-radius: 6px; }
+.tl-team em { color: var(--text-muted, #888); font-style: normal; font-size: 11px; }
+.tl-team--linked { background: color-mix(in srgb, var(--tlc, #ff5500) 18%, transparent); outline: 1px solid var(--tlc, #ff5500); }
+.tl-team--checked { outline: 2px solid var(--tlc, #ff5500); }
+.tl-swatch { display: inline-block; width: 11px; height: 11px; border-radius: 3px; flex-shrink: 0; }
+.tl-dup { font-size: 11px; cursor: help; margin-left: 2px; }
+.tl-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted, #888); margin: 0 0 10px; }
+.tl-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.tl-submit { margin-top: 14px; }
+.tl-empty { color: var(--text-muted, #888); font-size: 13px; }
+.tl-excl-btn { background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.5); color: #f87171; border-radius: 5px; width: 18px; height: 18px; font-size: 11px; line-height: 1; cursor: pointer; padding: 0; margin-left: 6px; vertical-align: middle; }
+.tl-excl-btn:hover { background: rgba(239, 68, 68, 0.35); color: #fff; }
