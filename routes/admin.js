@@ -1,6 +1,6 @@
 const fs = require("fs");
 const crypto = require("crypto");
-const { Users, Matches, Teams, Leagues, AllowedLeagues, ChosenSeason, Settings, TeamBonuses, LeagueStatus, TableTips, Playoff, PlayoffTemplates, TransferLeagues, Transfers, Tips, Players, Faq} = require('../utils/mongoDataAccess');
+const { Users, Matches, Teams, Leagues, AllowedLeagues, ChosenSeason, Settings, TeamBonuses, LeagueStatus, TableTips, Playoff, PlayoffTemplates, TransferLeagues, Transfers, Tips, Players, Faq, TeamLinks, TeamLinkExclusions} = require('../utils/mongoDataAccess');
 const express = require("express");
 const router = express.Router();
 const path = require('path');
@@ -407,6 +407,7 @@ router.get('/', requireAdmin, async (req, res) => {
           <a href="/admin/image-gallery" class="btn btn-secondary">🎨 Galerie všech obrázků</a>
           <a href="/admin/transfers/manage" class="btn btn-secondary">💰 Správa přestupů</a>
           <a href="/admin/faq" class="btn btn-secondary">❓ FAQ</a>
+          <a href="/admin/team-links" class="btn btn-secondary">🔗 Párování týmů</a>
         </div>
       </div>
       
@@ -1605,7 +1606,7 @@ router.get('/new/team', requireAdmin, async (req, res) => {
     const selectedSeason = await ChosenSeason.findAll();
     // pre-action-league-update: Záchranný snapshot před úpravou ligy
     try {
-        await createLocalSnapshot('pre-action', 'league_update_' + (originalLeagueName || leagueName || 'league'), req.session.user);
+        await createLocalSnapshot('pre-action', 'league_update_' + (selectedSeason || 'league'), req.session.user);
     } catch (e) { console.error('Chyba při tvorbě pre-action snapshotu:', e.message); }
 
     const allSeasonData = await Leagues.findAll();
@@ -13473,6 +13474,369 @@ router.post('/faq/delete', express.urlencoded({ extended: true }), requireAdmin,
         res.redirect('/admin/faq');
     } catch (err) {
         console.error('Chyba v /admin/faq/delete:', err);
+        res.status(500).send('Chyba serveru.');
+    }
+});
+
+// =========================================================
+// PÁROVÁNÍ TÝMŮ NAPŘÍČ LIGAMI/SEZÓNAMI (H2H)
+// =========================================================
+
+router.get('/team-links', requireAdmin, async (req, res) => {
+    try {
+        const [teams, links, exclusions] = await Promise.all([
+            Teams.findAll().catch(() => []),
+            TeamLinks.findAll().catch(() => []),
+            TeamLinkExclusions.findAll().catch(() => [])
+        ]);
+        const teamList = Array.isArray(teams) ? teams : [];
+        const linkList = Array.isArray(links) ? links : [];
+        const exclusionList = (Array.isArray(exclusions) ? exclusions : [])
+            .map(e => ({ id: e.id, teamIds: (e.teamIds || []).map(String).filter(Boolean) }))
+            .filter(e => e.teamIds.length >= 2);
+        const exclKey = (a, b) => [String(a), String(b)].sort().join('|');
+        const excludedPairs = new Set(exclusionList.map(e => exclKey(e.teamIds[0], e.teamIds[1])));
+        const teamById = {};
+        teamList.forEach(t => { teamById[String(t.id)] = t; });
+
+        // Duplicitní týmy: stejný ID nebo stejný název (case-insensitive) napříč sezónami/ligami
+        const normName = (s) => String(s || '').trim().toLowerCase();
+        const byIdMap = {}, byNameMap = {};
+        teamList.forEach(t => {
+            (byIdMap[String(t.id)] = byIdMap[String(t.id)] || []).push(t);
+            const nk = normName(t.name);
+            if (nk) (byNameMap[nk] = byNameMap[nk] || []).push(t);
+        });
+        const dupInfo = (t) => {
+            const idDups = (byIdMap[String(t.id)] || []).filter(x => x !== t);
+            const nameDups = (byNameMap[normName(t.name)] || []).filter(x => x !== t);
+            const parts = [];
+            if (idDups.length) parts.push(`stejný ID: ${idDups.map(x => `${x.name} (${x.liga || '?'} · ${x.season || '?'})`).join(', ')}`);
+            if (nameDups.length) parts.push(`stejný název: ${nameDups.map(x => `${x.name} (${x.liga || '?'} · ${x.season || '?'})`).join(', ')}`);
+            return parts;
+        };
+
+        // Paleta barev pro jednotlivá párování
+        const PALETTE = ['#ff5500','#3b82f6','#22c55e','#eab308','#a855f7','#ec4899','#14b8a6','#f97316','#6366f1','#84cc16','#f43f5e','#06b6d4','#d946ef','#ffd700','#10b981','#8b5cf6'];
+        const teamGroupColor = {};
+        linkList.forEach((g, gi) => {
+            const color = PALETTE[gi % PALETTE.length];
+            (g.teamIds || []).forEach(id => { teamGroupColor[String(id)] = color; });
+        });
+
+        // Výchozí duplicitní skupiny (stejný ID nebo název) – union-find přes byIdMap/byNameMap
+        const teamIndex = new Map(teamList.map((t, i) => [t, i]));
+        const parent = teamList.map((_, i) => i);
+        const findRoot = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+        const unionTeams = (a, b) => { const ra = findRoot(a), rb = findRoot(b); if (ra !== rb) parent[rb] = ra; };
+        const unionGroup = (arr) => {
+            for (let i = 0; i < arr.length; i++) {
+                for (let j = i + 1; j < arr.length; j++) {
+                    const a = teamIndex.get(arr[i]), b = teamIndex.get(arr[j]);
+                    if (a === undefined || b === undefined) continue;
+                    if (excludedPairs.has(exclKey(arr[i].id, arr[j].id))) continue;
+                    unionTeams(a, b);
+                }
+            }
+        };
+        Object.values(byIdMap).forEach(unionGroup);
+        Object.values(byNameMap).forEach(unionGroup);
+        const defaultGroupsMap = {};
+        teamList.forEach((t, i) => { const r = findRoot(i); (defaultGroupsMap[r] = defaultGroupsMap[r] || []).push(t); });
+        const defaultGroups = Object.values(defaultGroupsMap).filter(g => g.length > 1)
+            .sort((a, b) => b.length - a.length || String(a[0].name).localeCompare(String(b[0].name), 'cs'));
+        const defaultColorById = {};
+        defaultGroups.forEach((g, di) => {
+            const color = PALETTE[(linkList.length + di) % PALETTE.length];
+            g.forEach(t => { defaultColorById[String(t.id)] = color; });
+        });
+
+        // Existující skupiny
+        const groupCards = linkList.map((g, gi) => {
+            const color = PALETTE[gi % PALETTE.length];
+            const ids = (g.teamIds || []).map(String);
+            const members = ids.map(id => {
+                const t = teamById[id];
+                const label = t ? `${t.name} (${t.liga || '?'} · ${t.season || '?'})` : `ID ${id} (tým nenalezen)`;
+                const dupBadge = t && dupInfo(t).length ? ` <span class="tl-dup" title="${escapeHtmlFaq(dupInfo(t).join(' | '))}">🔗</span>` : '';
+                return `<span class="tl-member">${escapeHtmlFaq(label)}${dupBadge}</span>`;
+            }).join('');
+            return `
+            <div class="tl-group">
+                <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                    <span class="tl-swatch" style="background:${color};" title="Barva skupiny ${gi + 1}"></span>
+                    <span style="font-size:11px; font-weight:800; color:${color}; white-space:nowrap;">#${gi + 1}</span>
+                    <div class="tl-group__members">${members}</div>
+                </div>
+                <form method="POST" action="/admin/team-links/delete" onsubmit="return confirm('Zrušit toto párování?');">
+                    <input type="hidden" name="_csrf" value="${escapeHtmlFaq(req.session.csrfToken || '')}">
+                    <input type="hidden" name="id" value="${escapeHtmlFaq(g.id || '')}">
+                    <button type="submit" class="faq-btn faq-btn--delete">Zrušit</button>
+                </form>
+            </div>`;
+        }).join('');
+
+        // Týmy seskupené: sezóna → liga → týmy
+        const bySeason = {};
+        teamList.forEach(t => {
+            const season = t.season || 'Bez sezóny';
+            const liga = t.liga || 'Bez ligy';
+            if (!bySeason[season]) bySeason[season] = {};
+            if (!bySeason[season][liga]) bySeason[season][liga] = [];
+            bySeason[season][liga].push(t);
+        });
+        const seasonsSorted = Object.keys(bySeason).sort().reverse();
+
+        const teamPickerHtml = seasonsSorted.map(season => {
+            const ligas = Object.keys(bySeason[season]).sort();
+            const ligaBlocks = ligas.map(liga => {
+                const teamsInLiga = bySeason[season][liga].slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'cs'));
+                const checkboxes = teamsInLiga.map(t => {
+                    const dups = dupInfo(t);
+                    const dupBadge = dups.length ? `<span class="tl-dup" title="${escapeHtmlFaq(dups.join(' | '))}">🔗</span>` : '';
+                    const gColor = teamGroupColor[String(t.id)];
+                    const dColor = defaultColorById[String(t.id)];
+                    const dotColor = gColor || dColor;
+                    const dotTitle = gColor ? 'Součást ručního párování' : 'Výchozí duplicitní skupina (stejný ID/název)';
+                    const groupDot = dotColor ? `<span class="tl-swatch" style="background:${dotColor};" title="${dotTitle}"></span>` : '';
+                    return `
+                    <label class="tl-team">
+                        <input type="checkbox" name="teamIds" value="${escapeHtmlFaq(String(t.id))}" data-tid="${escapeHtmlFaq(String(t.id))}" data-tname="${escapeHtmlFaq(normName(t.name))}" data-gcolor="${escapeHtmlFaq(gColor || '')}" data-dcolor="${escapeHtmlFaq(dColor || '')}">
+                        <span>${groupDot}${escapeHtmlFaq(t.name)}${t.active === false ? ' <em>(neaktivní)</em>' : ''}${dupBadge}</span>
+                    </label>`;
+                }).join('');
+                return `<div class="tl-liga"><div class="tl-liga__title">${escapeHtmlFaq(liga)}</div><div class="tl-liga__teams">${checkboxes}</div></div>`;
+            }).join('');
+            return `<details class="tl-season" ${season === seasonsSorted[0] ? 'open' : ''}>
+                <summary>Sezóna ${escapeHtmlFaq(season)}</summary>
+                ${ligaBlocks}
+            </details>`;
+        }).join('');
+
+        const html = `<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Párování týmů – Admin</title>
+<link rel="stylesheet" href="/css/modern-design.css">
+<link rel="icon" href="/images/logo.png">
+</head>
+<body class="usersite">
+<main class="tl-wrap">
+    <h1>🔗 Párování týmů</h1>
+    <p class="tl-sub">Spoj týmy, které představují stejný reálný tým v různých ligách nebo sezónách (např. Kanada v MS a na Olympiádě). Spárované týmy se započítávají do H2H statistik v detailu zápasu.</p>
+
+    <h2 style="font-size: 15px; font-weight: 800; color: #fff; margin: 0 0 10px;">Aktivní párování (${linkList.length})</h2>
+    <div class="tl-groups">
+        ${groupCards || '<p class="tl-empty">Zatím žádná párování.</p>'}
+    </div>
+
+    ${defaultGroups.length ? `
+    <details class="tl-season" style="margin-top: 14px;">
+        <summary>Výchozí duplicitní skupiny (${defaultGroups.length}) – stejný ID nebo název <span style="font-weight:400; color:#888; font-size:11px;">(✕ u týmu = vyloučit z propojení, s potvrzením)</span></summary>
+        <div class="tl-groups" style="padding: 0 14px 12px;">
+            ${defaultGroups.map((g, di) => {
+                const color = PALETTE[(linkList.length + di) % PALETTE.length];
+                const members = g.map(t => {
+                    const others = g.filter(x => x !== t).map(x => String(x.id)).join(',');
+                    return `<span class="tl-member">${escapeHtmlFaq(t.name)} <em style="color: var(--text-muted, #888); font-style: normal; font-size: 11px;">(${escapeHtmlFaq(t.liga || '?')} · ${escapeHtmlFaq(t.season || '?')})</em>
+                        <form method="POST" action="/admin/team-links/exclude-member" style="display:inline;" onsubmit="return confirm('Opravdu vyloučit tento tým z duplicitní skupiny? Nebude se už počítat jako stejný tým s ostatními členy skupiny.');">
+                            <input type="hidden" name="_csrf" value="${escapeHtmlFaq(req.session.csrfToken || '')}">
+                            <input type="hidden" name="teamId" value="${escapeHtmlFaq(String(t.id))}">
+                            <input type="hidden" name="otherIds" value="${escapeHtmlFaq(others)}">
+                            <button type="submit" class="tl-excl-btn" title="Vyloučit z duplicitní skupiny (NENÍ stejný tým)">✕</button>
+                        </form>
+                    </span>`;
+                }).join('');
+                return `<div class="tl-group">
+                    <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                        <span class="tl-swatch" style="background:${color};"></span>
+                        <span style="font-size:11px; font-weight:800; color:${color}; white-space:nowrap;">D${di + 1}</span>
+                        <div class="tl-group__members">${members}</div>
+                    </div>
+                </div>`;
+            }).join('')}
+        </div>
+    </details>` : ''}
+
+    ${exclusionList.length ? `
+    <details class="tl-season" style="margin-top: 14px;">
+        <summary>Vyloučená výchozí propojení (${exclusionList.length}) – NENÍ stejný tým</summary>
+        <div class="tl-groups" style="padding: 0 14px 12px;">
+            ${exclusionList.map(e => {
+                const [ta, tb] = e.teamIds.map(id => teamById[id]);
+                const label = (t, id) => t ? `${t.name} (${t.liga || '?'} · ${t.season || '?'})` : `ID ${id} (tým nenalezen)`;
+                return `<div class="tl-group">
+                    <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                        <span class="tl-swatch" style="background:#64748b;"></span>
+                        <div class="tl-group__members">
+                            <span class="tl-member">${escapeHtmlFaq(label(ta, e.teamIds[0]))}</span>
+                            <span style="color:#888; font-weight:800;">≠</span>
+                            <span class="tl-member">${escapeHtmlFaq(label(tb, e.teamIds[1]))}</span>
+                        </div>
+                    </div>
+                    <form method="POST" action="/admin/team-links/exclude/delete" onsubmit="return confirm('Zrušit toto vyloučení?');">
+                        <input type="hidden" name="_csrf" value="${escapeHtmlFaq(req.session.csrfToken || '')}">
+                        <input type="hidden" name="id" value="${escapeHtmlFaq(e.id || '')}">
+                        <button type="submit" class="faq-btn faq-btn--delete">Zrušit</button>
+                    </form>
+                </div>`;
+            }).join('')}
+        </div>
+    </details>` : ''}
+
+    <div class="tl-add">
+        <h2>+ Nové párování</h2>
+        <div class="tl-legend">
+            <span><span class="tl-dup">🔗</span> existuje duplicitní ID nebo název (hover = kde)</span>
+            <span><span style="display:inline-block; width:12px; height:12px; border-radius:3px; background: rgba(255,85,0,0.3); outline: 1px solid rgba(255,85,0,0.6);"></span> zvýrazněno = propojeno s zaškrtnutým týmem (barva = barva jeho skupiny)</span>
+            <span><span class="tl-swatch" style="background:#3b82f6;"></span> barevná tečka = tým je v párování (ruční # / výchozí D)</span>
+        </div>
+        <form method="POST" action="/admin/team-links/save">
+            <input type="hidden" name="_csrf" value="${escapeHtmlFaq(req.session.csrfToken || '')}">
+            ${teamPickerHtml}
+            <div class="tl-submit">
+                <button type="submit" class="faq-btn faq-btn--save">Uložit párování</button>
+            </div>
+        </form>
+    </div>
+    <p style="margin-top: 16px;"><a href="/admin" style="color: var(--primary, #ff5500); font-size: 13px; font-weight: 600;">← Zpět do adminu</a></p>
+</main>
+<script>
+// Vyloučená výchozí propojení (páry ID týmů, které NENÍ stejný tým)
+const EXCLUDED_PAIRS = new Set(${JSON.stringify(exclusionList.map(e => exclKey(e.teamIds[0], e.teamIds[1])))});
+const exclKeyJs = (a, b) => [String(a), String(b)].sort().join('|');
+// Zvýrazní týmy, které sdílejí ID nebo název s zaškrtnutými; barva = barva skupiny (pokud zaškrtnutý tým už ve skupině je)
+document.querySelectorAll('input[name="teamIds"]').forEach(cb => {
+    cb.addEventListener('change', () => {
+        const checked = [...document.querySelectorAll('input[name="teamIds"]:checked')];
+        const color = checked.map(c => c.dataset.gcolor || c.dataset.dcolor).find(Boolean) || null;
+        document.querySelectorAll('label.tl-team').forEach(lbl => {
+            const c = lbl.querySelector('input[name="teamIds"]');
+            const isChecked = checked.includes(c);
+            const linked = !isChecked && checked.some(ch =>
+                !EXCLUDED_PAIRS.has(exclKeyJs(ch.dataset.tid, c.dataset.tid)) &&
+                (ch.dataset.tid === c.dataset.tid || ch.dataset.tname === c.dataset.tname)
+            );
+            lbl.classList.toggle('tl-team--linked', linked);
+            lbl.classList.toggle('tl-team--checked', isChecked);
+            if (color) lbl.style.setProperty('--tlc', color);
+            else lbl.style.removeProperty('--tlc');
+        });
+    });
+});
+</script>
+</body>
+</html>`;
+        res.send(html);
+    } catch (err) {
+        console.error('Chyba v /admin/team-links:', err);
+        res.status(500).send('Chyba serveru.');
+    }
+});
+
+router.post('/team-links/save', express.urlencoded({ extended: true }), requireAdmin, async (req, res) => {
+    try {
+        if (!req.body._csrf || req.body._csrf !== req.session.csrfToken) {
+            return res.status(403).send('Neplatný CSRF token');
+        }
+        let teamIds = req.body.teamIds;
+        if (!Array.isArray(teamIds)) teamIds = teamIds ? [teamIds] : [];
+        teamIds = [...new Set(teamIds.map(String).filter(Boolean))];
+        if (teamIds.length < 2) return res.redirect('/admin/team-links');
+
+        const existing = (await TeamLinks.findAll() || []).map(g => ({
+            id: g.id || crypto.randomUUID(),
+            teamIds: (g.teamIds || []).map(String),
+            createdAt: g.createdAt || new Date().toISOString()
+        }));
+
+        // Tým může být jen v jedné skupině – odeberme nové ID ze stávajících skupin
+        const newSet = new Set(teamIds);
+        const kept = existing
+            .map(g => ({ ...g, teamIds: g.teamIds.filter(id => !newSet.has(id)) }))
+            .filter(g => g.teamIds.length >= 2);
+
+        kept.push({
+            id: crypto.randomUUID(),
+            teamIds,
+            createdAt: new Date().toISOString()
+        });
+
+        await TeamLinks.replaceAll(kept);
+        await logAdminAction(req.session.user, 'TEAM_LINKS_SAVE', `Uloženo párování týmů: ${teamIds.join(', ')}`, 'teamLinks', teamIds.join(','), req);
+        res.redirect('/admin/team-links');
+    } catch (err) {
+        console.error('Chyba v /admin/team-links/save:', err);
+        res.status(500).send('Chyba serveru.');
+    }
+});
+
+router.post('/team-links/delete', express.urlencoded({ extended: true }), requireAdmin, async (req, res) => {
+    try {
+        if (!req.body._csrf || req.body._csrf !== req.session.csrfToken) {
+            return res.status(403).send('Neplatný CSRF token');
+        }
+        const { id } = req.body;
+        const items = (await TeamLinks.findAll() || []).filter(g => g.id !== id);
+        await TeamLinks.replaceAll(items);
+        await logAdminAction(req.session.user, 'TEAM_LINKS_DELETE', `Zrušeno párování týmů id=${id}`, 'teamLinks', id, req);
+        res.redirect('/admin/team-links');
+    } catch (err) {
+        console.error('Chyba v /admin/team-links/delete:', err);
+        res.status(500).send('Chyba serveru.');
+    }
+});
+
+router.post('/team-links/exclude-member', express.urlencoded({ extended: true }), requireAdmin, async (req, res) => {
+    try {
+        if (!req.body._csrf || req.body._csrf !== req.session.csrfToken) {
+            return res.status(403).send('Neplatný CSRF token');
+        }
+        const teamId = String(req.body.teamId || '').trim();
+        const otherIds = String(req.body.otherIds || '').split(',').map(s => s.trim()).filter(Boolean);
+        if (!teamId || otherIds.length === 0) return res.redirect('/admin/team-links');
+
+        const existing = (await TeamLinkExclusions.findAll() || []).map(e => ({
+            id: e.id || crypto.randomUUID(),
+            teamIds: (e.teamIds || []).map(String).filter(Boolean),
+            createdAt: e.createdAt || new Date().toISOString()
+        }));
+
+        let added = 0;
+        for (const oid of otherIds) {
+            if (oid === teamId) continue;
+            const pair = [teamId, oid].sort().join('|');
+            const already = existing.some(e => [e.teamIds[0], e.teamIds[1]].sort().join('|') === pair);
+            if (!already) {
+                existing.push({ id: crypto.randomUUID(), teamIds: [teamId, oid], createdAt: new Date().toISOString() });
+                added++;
+            }
+        }
+        if (added > 0) {
+            await TeamLinkExclusions.replaceAll(existing);
+            await logAdminAction(req.session.user, 'TEAM_LINKS_EXCLUDE_MEMBER', `Vyloučen tým ${teamId} z duplicitní skupiny (${added} párů)`, 'teamLinks', teamId, req);
+        }
+        res.redirect('/admin/team-links');
+    } catch (err) {
+        console.error('Chyba v /admin/team-links/exclude-member:', err);
+        res.status(500).send('Chyba serveru.');
+    }
+});
+
+router.post('/team-links/exclude/delete', express.urlencoded({ extended: true }), requireAdmin, async (req, res) => {
+    try {
+        if (!req.body._csrf || req.body._csrf !== req.session.csrfToken) {
+            return res.status(403).send('Neplatný CSRF token');
+        }
+        const { id } = req.body;
+        const items = (await TeamLinkExclusions.findAll() || []).filter(e => e.id !== id);
+        await TeamLinkExclusions.replaceAll(items);
+        await logAdminAction(req.session.user, 'TEAM_LINKS_EXCLUDE_DELETE', `Zrušeno vyloučení výchozího propojení id=${id}`, 'teamLinks', id, req);
+        res.redirect('/admin/team-links');
+    } catch (err) {
+        console.error('Chyba v /admin/team-links/exclude/delete:', err);
         res.status(500).send('Chyba serveru.');
     }
 });

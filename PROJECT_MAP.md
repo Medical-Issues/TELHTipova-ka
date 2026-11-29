@@ -60,9 +60,10 @@ migrate-all-to-mongodb.js  # migrace JSON → MongoDB
 | Admin routy (import, lock, sezóny, export) | `routes/admin.js` |
 | Přihlášení / registrace | `routes/auth.js` |
 | Tipování zápasů (`/tip`, `/table-tip`) | `routes/user.js` |
-| Detail zápasu (modal) | API `/api/match-detail` v `routes/user.js` + `openMatchDetailModal` v `public/js/match-tips.js` (akceptuje `opts.liga/season/showMainLink`) |
+| Detail zápasu (modal) | API `/api/match-detail` v `routes/user.js` + `openMatchDetailModal` v `public/js/match-tips.js` (akceptuje `opts.liga/season/showMainLink`); H2H počítá spárované týmy napříč ligami, playoff série se rozbalí na jednotlivé zápasy, sekce „Ostatní soutěže" |
 | FAQ (uživatel + admin) | `/faq` v `routes/user.js`, `/admin/faq*` v `routes/admin.js`, kolekce `Faq` v `mongoDataAccess.js` |
 | Kalendář zápasů | `/calendar` v `routes/user.js` – měsíc, tečky lig, legenda, detail dne s `openMatchDetailModal` |
+| Párování týmů (H2H napříč ligami) | `/admin/team-links` v `routes/admin.js`, kolekce `TeamLinks` (`{ id, teamIds: [...] }`), H2H v `/api/match-detail` (`routes/user.js`) + sekce „Ostatní soutěže" v `match-tips.js`. Barevná rozlišení skupin (paleta v admin.js), výchozí duplicitní skupiny (stejný ID/název, union-find) a jejich vyloučení přes kolekci `TeamLinkExclusions` + routy `/admin/team-links/exclude-member`, `/exclude/delete` |
 | Profil uživatele / H2H modal | API `/api/user-profile-h2h` + `/api/recent-activity` v `routes/user.js` + modaly v `public/js/match-tips.js` |
 | Odpočet uzávěrky tipování | `data-deadline-epoch` v řádcích zápasů (`routes/user.js`) + `updateMatchDeadlines` v `match-tips.js` + `.match-deadline` v CSS |
 | Sdílení exportovaných obrázků | `shareExportImage` v exporter scriptu (`routes/user.js`) — Web Share API → clipboard → download |
@@ -78,7 +79,7 @@ migrate-all-to-mongodb.js  # migrace JSON → MongoDB
 ## Datová vrstva
 
 - `utils/mongoDataAccess.js` exportuje instance `MongoDataAccess` pro kolekce:
-  `Users, Matches, Teams, Leagues, AllowedLeagues, ChosenSeason, Settings, Playoff, PlayoffTemplates, TransferLeagues, TableTips, TeamBonuses, LeagueStatus, Transfers, Tips, Players, AuditLogs`
+  `Users, Matches, Teams, Leagues, AllowedLeagues, ChosenSeason, Settings, Playoff, PlayoffTemplates, TransferLeagues, TableTips, TeamBonuses, LeagueStatus, Transfers, Tips, Players, AuditLogs, Faq, TeamLinks, TeamLinkExclusions`
 - `config/database.js` → `connectToDatabase()`, `getCollection(name)`; DB jméno `telhtipovaka`
 - Existuje i `models/` (User, Match, Team, League…) — legacy/abstrakce, reálná data jdou přes `mongoDataAccess`
 
