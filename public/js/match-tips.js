@@ -475,8 +475,8 @@ window.openMatchDetailModal = function(matchId, opts) {
                     </div>
                     <div style="margin-bottom: 10px;">
                         ${h2hData.matches.map(h => {
-                            const homeWon = h.winnerSide === 'home';
-                            const awayWon = h.winnerSide === 'away';
+                            const homeWon = h.homeWon === true;
+                            const awayWon = h.awayWon === true;
                             const hasSeries = h.isPlayoff && h.playedMatches && h.playedMatches.length > 0;
                             const seriesId = 'h2h-series-' + h.id;
                             let seriesRows = '';

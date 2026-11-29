@@ -1223,7 +1223,7 @@ router.get('/', requireLogin, async (req, res) => {
 <title>Tipovačka</title>
 <link rel="stylesheet" href="/css/modern-design.css?v=match-detail-20261129f" />
 <script src="/js/version-notification.js"></script>
-<script src="/js/match-tips.js?v=match-detail-20261129g"></script>
+<script src="/js/match-tips.js?v=h2h-winner-20261129"></script>
 <link rel="icon" href="/images/logo.png">
 </head>
 ${renderNotificationScript(req.session.csrfToken || '')}
@@ -1994,7 +1994,7 @@ router.get('/history/a', requireLogin, async (req, res) => {
 <title>Tipovačka – Historie ${selectedLiga} ${selectedSeason}</title>
 <link rel="stylesheet" href="/css/modern-design.css" />
 <script src="/js/version-notification.js"></script>
-<script src="/js/match-tips.js?v=match-detail-20261129g"></script>
+<script src="/js/match-tips.js?v=h2h-winner-20261129"></script>
 <link rel="icon" href="/images/logo.png">
 </head>
 ${typeof renderNotificationScript === 'function' ? renderNotificationScript(req.session?.csrfToken || '') : ''}
@@ -6332,7 +6332,7 @@ router.get('/calendar', requireLogin, async (req, res) => {
 <title>Kalendář – Tipovačka</title>
 <link rel="stylesheet" href="/css/modern-design.css?v=match-detail-20261129f" />
 <script src="/js/version-notification.js"></script>
-<script src="/js/match-tips.js?v=match-detail-20261129g"></script>
+<script src="/js/match-tips.js?v=h2h-winner-20261129"></script>
 <link rel="icon" href="/images/logo.png">
 <style>
     .calendar-page { max-width: none; width: 100%; padding: 24px 16px 60px; }
@@ -6506,6 +6506,9 @@ router.get('/api/match-detail', requireLogin, async (req, res) => {
                 awayLogo: am?.logo ? `/logoteamu/${am.logo}` : '/images/logo.png',
                 score: `${m.result.scoreHome}:${m.result.scoreAway}${m.result.ot ? 'p' : ''}`,
                 winnerSide: winnerSideOf(m),
+                // Výherce relativně k orientaci TÉTO H2H utkání (zobrazené strany), ne k aktuálnímu zápasu
+                homeWon: m.result.sideSwap === true ? m.result.winner === 'away' : m.result.winner === 'home',
+                awayWon: m.result.sideSwap === true ? m.result.winner === 'home' : m.result.winner === 'away',
                 winnerTeamId: m.result.winner === 'home' ? m.homeTeamId : (m.result.winner === 'away' ? m.awayTeamId : null),
                 playedMatches: (m.playedMatches || []).map(pm => ({
                     scoreHome: pm.scoreHome,
