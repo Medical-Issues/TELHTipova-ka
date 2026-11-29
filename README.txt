@@ -30,7 +30,7 @@ Správce exportu obrázků ✅
 
 Při exportu vyřešit nějak možnost pro ligy neveřejné ✅
 
-bruteforce obrana jebe ✅
+bruteforce obrana ✅
 
 nejde vypisovat zápasy ✅
 

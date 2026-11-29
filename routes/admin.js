@@ -1,6 +1,6 @@
 const fs = require("fs");
 const crypto = require("crypto");
-const { Users, Matches, Teams, Leagues, AllowedLeagues, ChosenSeason, Settings, TeamBonuses, LeagueStatus, TableTips, Playoff, PlayoffTemplates, TransferLeagues, Transfers, Tips, Players} = require('../utils/mongoDataAccess');
+const { Users, Matches, Teams, Leagues, AllowedLeagues, ChosenSeason, Settings, TeamBonuses, LeagueStatus, TableTips, Playoff, PlayoffTemplates, TransferLeagues, Transfers, Tips, Players, Faq} = require('../utils/mongoDataAccess');
 const express = require("express");
 const router = express.Router();
 const path = require('path');
@@ -406,6 +406,7 @@ router.get('/', requireAdmin, async (req, res) => {
           <a href="/admin/images/manage" class="btn btn-secondary">🖼️ Správce obrázků</a>
           <a href="/admin/image-gallery" class="btn btn-secondary">🎨 Galerie všech obrázků</a>
           <a href="/admin/transfers/manage" class="btn btn-secondary">💰 Správa přestupů</a>
+          <a href="/admin/faq" class="btn btn-secondary">❓ FAQ</a>
         </div>
       </div>
       
@@ -13242,6 +13243,237 @@ router.post('/tips/table/delete', express.urlencoded({ extended: true }), requir
         return res.redirect(buildTipsManagerRedirectUrl({
             season, liga, user: username, tab: 'table', err: `Chyba při mazání tipu tabulky: ${err.message}`
         }));
+    }
+});
+
+// ==========================================
+// FAQ – SPRÁVA OTÁZEK A ODPOVĚDÍ
+// ==========================================
+function escapeHtmlFaq(value = '') {
+    return String(value).replace(/[&<>"']/g, (char) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[char]));
+}
+
+// FAQ odpověď: čistý text se převede na HTML (odstavce), HTML zůstane jak je (zpětná kompatibilita)
+function faqAnswerToHtml(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return '';
+    if (/<[a-z][\s\S]*>/i.test(text)) return text;
+    const escaped = text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    return escaped
+        .split(/\n{2,}/)
+        .map(p => `<p>${p.replace(/\n/g, '<br>')}</p>`)
+        .join('');
+}
+
+// FAQ odpověď pro textarea: HTML → čistý text (editace bez HTML)
+function faqHtmlToText(html) {
+    return String(html || '')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/p>/gi, '\n\n')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
+router.get('/faq', requireAdmin, async (req, res) => {
+    try {
+        const items = (await Faq.findAll() || [])
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+        const csrfToken = req.session.csrfToken || '';
+
+        const itemCards = items.map(item => `
+            <div class="faq-card ${item.active === false ? 'faq-card--inactive' : ''}">
+                <form method="POST" action="/admin/faq/save" class="faq-form">
+                    <input type="hidden" name="_csrf" value="${escapeHtmlFaq(csrfToken)}">
+                    <input type="hidden" name="id" value="${escapeHtmlFaq(item.id || '')}">
+                    <div class="faq-form__row">
+                        <div class="faq-field faq-field--grow">
+                            <label>Otázka</label>
+                            <input type="text" name="question" value="${escapeHtmlFaq(item.question)}" required>
+                        </div>
+                        <div class="faq-field faq-field--order">
+                            <label>Pořadí</label>
+                            <input type="number" name="order" value="${item.order ?? 0}" min="0">
+                        </div>
+                        <label class="faq-active">
+                            <input type="checkbox" name="active" ${item.active !== false ? 'checked' : ''}>
+                            <span>Aktivní</span>
+                        </label>
+                    </div>
+                    <div class="faq-field">
+                        <label>Odpověď <span class="faq-hint">(čistý text – prázdný řádek = nový odstavec)</span></label>
+                        <textarea name="answer" rows="4">${escapeHtmlFaq(faqHtmlToText(item.answer))}</textarea>
+                    </div>
+                    <div class="faq-form__actions">
+                        <button type="submit" class="faq-btn faq-btn--save">Uložit</button>
+                    </div>
+                </form>
+                <form method="POST" action="/admin/faq/delete" class="faq-delete-form" onsubmit="return confirm('Smazat tuto FAQ otázku?');">
+                    <input type="hidden" name="_csrf" value="${escapeHtmlFaq(csrfToken)}">
+                    <input type="hidden" name="id" value="${escapeHtmlFaq(item.id || '')}">
+                    <button type="submit" class="faq-btn faq-btn--delete">Smazat</button>
+                </form>
+            </div>
+        `).join('');
+
+        const html = `<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FAQ – Admin</title>
+    <link rel="stylesheet" href="/css/modern-design.css">
+    <link rel="icon" href="/images/logo.png">
+    <style>
+        * { box-sizing: border-box; }
+        body { background: #0d0d0d; color: #eee; font-family: 'Plus Jakarta Sans', sans-serif; margin: 0; padding: 32px 20px 60px; }
+        .faq-wrap { max-width: 900px; margin: 0 auto; }
+        .faq-back { display: inline-block; color: #00d4ff; text-decoration: none; font-size: 13px; font-weight: 600; margin-bottom: 18px; }
+        .faq-back:hover { text-decoration: underline; }
+        .faq-title { font-size: 26px; font-weight: 800; margin: 0 0 6px; color: #fff; }
+        .faq-sub { color: #888; font-size: 14px; margin-bottom: 26px; line-height: 1.5; }
+        .faq-card, .faq-add { background: #161616; border: 1px solid #2a2a2a; border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+        .faq-add { border-color: rgba(0,212,255,0.35); }
+        .faq-add h2 { font-size: 15px; margin: 0 0 16px; color: #00d4ff; font-weight: 700; }
+        .faq-card--inactive { opacity: 0.55; }
+        .faq-form__row { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
+        .faq-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+        .faq-field--grow { flex: 1; min-width: 240px; }
+        .faq-field--order { width: 90px; }
+        .faq-field label { color: #999; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; }
+        .faq-hint { color: #666; text-transform: none; letter-spacing: 0; font-weight: 400; }
+        .faq-field input[type="text"], .faq-field input[type="number"], .faq-field textarea {
+            width: 100%; padding: 10px 12px; background: #0f0f0f; color: #fff;
+            border: 1px solid #333; border-radius: 9px; font-size: 14px; font-family: inherit;
+            transition: border-color 0.15s;
+        }
+        .faq-field input:focus, .faq-field textarea:focus { outline: none; border-color: #00d4ff; }
+        .faq-field textarea { resize: vertical; min-height: 90px; }
+        .faq-active { display: flex; align-items: center; gap: 8px; padding-bottom: 10px; cursor: pointer; color: #ccc; font-size: 13px; font-weight: 600; }
+        .faq-active input { accent-color: #00d4ff; width: 16px; height: 16px; }
+        .faq-form__actions { display: flex; gap: 10px; margin-top: 4px; }
+        .faq-btn { padding: 9px 20px; border: none; border-radius: 9px; font-size: 13px; font-weight: 700; cursor: pointer; transition: filter 0.15s, background 0.15s; }
+        .faq-btn:hover { filter: brightness(1.15); }
+        .faq-btn--save { background: #00d4ff; color: #000; }
+        .faq-btn--delete { background: transparent; color: #f87171; border: 1px solid #7f1d1d; }
+        .faq-btn--delete:hover { background: #7f1d1d; color: #fff; filter: none; }
+        .faq-delete-form { margin-top: 12px; }
+        .faq-empty { text-align: center; color: #666; padding: 40px 0; font-size: 14px; }
+        @media (max-width: 640px) { .faq-field--order { width: 100%; } }
+    </style>
+</head>
+<body>
+    <div class="faq-wrap">
+        <a class="faq-back" href="/admin">← Zpět do adminu</a>
+        <h1 class="faq-title">FAQ</h1>
+        <div class="faq-sub">Otázky a odpovědi zobrazené uživatelům na stránce /faq. Odpověď může obsahovat HTML (odstavce, odrážky, odkazy).</div>
+
+        <div class="faq-add">
+            <h2>+ Nová otázka</h2>
+            <form method="POST" action="/admin/faq/save" class="faq-form">
+                <input type="hidden" name="_csrf" value="${escapeHtmlFaq(csrfToken)}">
+                <div class="faq-form__row">
+                    <div class="faq-field faq-field--grow">
+                        <label>Otázka</label>
+                        <input type="text" name="question" required>
+                    </div>
+                    <div class="faq-field faq-field--order">
+                        <label>Pořadí</label>
+                        <input type="number" name="order" value="0" min="0">
+                    </div>
+                    <label class="faq-active">
+                        <input type="checkbox" name="active" checked>
+                        <span>Aktivní</span>
+                    </label>
+                </div>
+                <div class="faq-field">
+                    <label>Odpověď <span class="faq-hint">(čistý text – prázdný řádek = nový odstavec)</span></label>
+                    <textarea name="answer" rows="4"></textarea>
+                </div>
+                <div class="faq-form__actions">
+                    <button type="submit" class="faq-btn faq-btn--save">Přidat</button>
+                </div>
+            </form>
+        </div>
+
+        ${itemCards || '<p class="faq-empty">Zatím žádné FAQ položky.</p>'}
+    </div>
+</body>
+</html>`;
+        res.send(html);
+    } catch (err) {
+        console.error('Chyba v /admin/faq:', err);
+        res.status(500).send('Chyba serveru.');
+    }
+});
+
+router.post('/faq/save', express.urlencoded({ extended: true }), requireAdmin, async (req, res) => {
+    try {
+        if (!req.body._csrf || req.body._csrf !== req.session.csrfToken) {
+            return res.status(403).send('Neplatný CSRF token');
+        }
+        const { id, question, answer, order, active } = req.body;
+        const questionTrim = (question || '').trim();
+        if (!questionTrim) return res.redirect('/admin/faq');
+
+        const items = (await Faq.findAll() || []).map(item => ({
+            id: item.id || crypto.randomUUID(),
+            question: item.question,
+            answer: item.answer,
+            order: item.order ?? 0,
+            active: item.active !== false,
+            createdAt: item.createdAt || new Date().toISOString()
+        }));
+
+        const entry = {
+            id: id || crypto.randomUUID(),
+            question: questionTrim,
+            answer: (answer || '').trim(),
+            order: parseInt(order, 10) || 0,
+            active: active === 'on',
+            createdAt: new Date().toISOString()
+        };
+
+        const idx = items.findIndex(i => i.id === entry.id);
+        if (idx >= 0) {
+            entry.createdAt = items[idx].createdAt;
+            items[idx] = entry;
+        } else {
+            items.push(entry);
+        }
+
+        await Faq.replaceAll(items);
+        await logAdminAction(req.session.user, 'FAQ_SAVE', `Uložena FAQ otázka: ${questionTrim}`, 'faq', entry.id, req);
+        res.redirect('/admin/faq');
+    } catch (err) {
+        console.error('Chyba v /admin/faq/save:', err);
+        res.status(500).send('Chyba serveru.');
+    }
+});
+
+router.post('/faq/delete', express.urlencoded({ extended: true }), requireAdmin, async (req, res) => {
+    try {
+        if (!req.body._csrf || req.body._csrf !== req.session.csrfToken) {
+            return res.status(403).send('Neplatný CSRF token');
+        }
+        const { id } = req.body;
+        const items = (await Faq.findAll() || []).filter(item => item.id !== id);
+        await Faq.replaceAll(items);
+        await logAdminAction(req.session.user, 'FAQ_DELETE', `Smazána FAQ otázka id=${id}`, 'faq', id, req);
+        res.redirect('/admin/faq');
+    } catch (err) {
+        console.error('Chyba v /admin/faq/delete:', err);
+        res.status(500).send('Chyba serveru.');
     }
 });
 

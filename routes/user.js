@@ -1,13 +1,14 @@
 const fs = require("fs");
+require("crypto");
 const express = require("express");
 const router = express.Router();
 const path = require('path');
 const {
     requireLogin, prepareDashboardData, getGroupDisplayLabel, generateLeftPanel,
     getLeagueStatusData, getTableTipsData, checkAndApplyTableTipsLockers,
-    generateTimeWidget, getAllowedLeagues, createMatchImage, logUserAction
+    generateTimeWidget, getAllowedLeagues, createMatchImage, logUserAction, renderErrorHtml
 } = require("../utils/fileUtils");
-const { Users, Matches, TableTips, ChosenSeason, Players, Settings, Teams} = require('../utils/mongoDataAccess');
+const { Users, Matches, TableTips, ChosenSeason, Players, Settings, Teams, Faq} = require('../utils/mongoDataAccess');
 const { buildStatisticsBoard } = require('../utils/statisticsBoard');
 const { getStandingsCriteria, rankTeams } = require('../utils/standings');
 
@@ -36,6 +37,16 @@ function toPragueDateTime(value) {
     const date = new Date(rawValue);
     if (Number.isNaN(date.getTime())) return null;
     return date.toLocaleString('sv-SE', { timeZone: 'Europe/Prague', hour12: false }).replace(' ', 'T').slice(0, 16);
+}
+
+// Převede "YYYY-MM-DDTHH:MM" (pražský wall-clock z toPragueDateTime) na epoch ms
+function pragueWallTimeToEpoch(pragueStr) {
+    if (!pragueStr) return null;
+    const guess = new Date(pragueStr + ':00Z');
+    if (Number.isNaN(guess.getTime())) return null;
+    const pragueOfGuess = guess.toLocaleString('sv-SE', { timeZone: 'Europe/Prague', hour12: false }).replace(' ', 'T').slice(0, 16);
+    const diffMs = new Date(pragueStr + ':00Z') - new Date(pragueOfGuess + ':00Z');
+    return guess.getTime() + diffMs;
 }
 
 // Jednoduchá XSS ochrana - sanitizace HTML tagů
@@ -213,6 +224,8 @@ async function renderUserHeader({ username, selectedLiga, uniqueLeagues = [], ac
                 <a href="/prestupy?liga=${encodeURIComponent(selectedLiga || '')}" class="nav-pill ${activeTab === 'prestupy' ? 'active' : ''}">Přestupy</a>
                 <a href="/image-exporter?liga=${encodeURIComponent(selectedLiga || '')}" class="nav-pill ${activeTab === 'exporter' ? 'active' : ''}">Exportér</a>
                 <a href="/statistics" class="nav-pill ${activeTab === 'statistics' ? 'active' : ''}">Statistiky</a>
+                <a href="/calendar" class="nav-pill ${activeTab === 'calendar' ? 'active' : ''}">Kalendář</a>
+                <a href="/faq" class="nav-pill ${activeTab === 'faq' ? 'active' : ''}">FAQ</a>
                 <a href="/history" class="nav-pill ${activeTab === 'history' ? 'active' : ''}">Historie</a>
             </nav>
 
@@ -1208,9 +1221,9 @@ router.get('/', requireLogin, async (req, res) => {
             <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
             <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
 <title>Tipovačka</title>
-<link rel="stylesheet" href="/css/modern-design.css?v=playoff-zone-20261118" />
+<link rel="stylesheet" href="/css/modern-design.css?v=match-detail-20261129f" />
 <script src="/js/version-notification.js"></script>
-<script src="/js/match-tips.js"></script>
+<script src="/js/match-tips.js?v=h2h-fix7-20261129"></script>
 <link rel="icon" href="/images/logo.png">
 </head>
 ${renderNotificationScript(req.session.csrfToken || '')}
@@ -1329,6 +1342,7 @@ ${await renderUserHeader({
                 const matchStarted = isLockedManually || match.postponed || Boolean(matchStartPrague && matchStartPrague <= currentPragueTimeISO);
                 const vsText = isLockedManually ? '🔒' : 'vs';
 const matchTime = matchStartPrague?.slice(11, 16) || '';
+const deadlineEpoch = (!matchStarted && matchStartPrague) ? pragueWallTimeToEpoch(matchStartPrague) : null;
 const isPlayoff = match.isPlayoff;
 const tipsBreakdown = matchStarted ? getMatchTipsBreakdown(match, allUsers, selectedSeason, selectedLiga, username, false) : null;
 const homeTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.home, match.id, 'home', homeTeamName, false) : '';
@@ -1349,7 +1363,7 @@ const awayTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.away, mat
         </button>
         ${homeTipsHtml}
     </td>
-    <td class="vs"><div class="vs-inner"><span class="match-vs">${vsText}</span>${matchTime ? `<span class="match-time">${matchTime}</span>` : ''}</div></td>
+    <td class="vs"><div class="vs-inner match-vs-clickable" onclick="openMatchDetailModal('${escapeHtmlGlobal(String(match.id))}')" title="Detail zápasu" role="button" tabindex="0"><span class="match-vs">${vsText}</span>${matchTime ? `<span class="match-time">${matchTime}</span>` : ''}${deadlineEpoch ? `<span class="match-deadline" data-deadline-epoch="${deadlineEpoch}" title="Uzávěrka tipování"></span>` : ''}</div></td>
     <td style="width: calc(45%);">
         <button type="button" class="team-link away-btn ${selectedWinner === "away" ? "selected" : ""}" data-winner="away" ${matchStarted ? 'disabled' : ''}>
             <div class="team-info-row" style="justify-content: flex-end; width:100%;">
@@ -1422,7 +1436,7 @@ const awayTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.away, mat
         </button>
         ${homeTipsHtml}
     </td>
-    <td class="vs"><div class="vs-inner"><span class="match-vs">${vsText}</span>${matchTime ? `<span class="match-time">${matchTime}</span>` : ''}</div></td>
+    <td class="vs"><div class="vs-inner match-vs-clickable" onclick="openMatchDetailModal('${escapeHtmlGlobal(String(match.id))}')" title="Detail zápasu" role="button" tabindex="0"><span class="match-vs">${vsText}</span>${matchTime ? `<span class="match-time">${matchTime}</span>` : ''}${deadlineEpoch ? `<span class="match-deadline" data-deadline-epoch="${deadlineEpoch}" title="Uzávěrka tipování"></span>` : ''}</div></td>
     <td style="width: calc(45%);">
         <button type="button" class="team-link away-btn ${selectedWinner === "away" ? "selected" : ""}" data-winner="away" ${matchStarted ? 'disabled' : ''}>
             <div class="team-info-row" style="justify-content: flex-end; width:100%;">
@@ -1980,7 +1994,7 @@ router.get('/history/a', requireLogin, async (req, res) => {
 <title>Tipovačka – Historie ${selectedLiga} ${selectedSeason}</title>
 <link rel="stylesheet" href="/css/modern-design.css" />
 <script src="/js/version-notification.js"></script>
-<script src="/js/match-tips.js"></script>
+<script src="/js/match-tips.js?v=h2h-fix7-20261129"></script>
 <link rel="icon" href="/images/logo.png">
 </head>
 ${typeof renderNotificationScript === 'function' ? renderNotificationScript(req.session?.csrfToken || '') : ''}
@@ -3559,7 +3573,7 @@ router.post('/image-exporter/branding', requireLogin, express.json({ limit: '20m
 
 // POST routa pro generování obrázků
 router.post("/image-exporter/generate", requireLogin, express.json({ limit: '50mb' }), async (req, res) => {
-    const { createTransferImage, createWinnerImage, createStandingsImage, createStatisticsImage, createPlayoffBracketImage } = require("../utils/fileUtils");
+    const { createTransferImage, createWinnerImage, createStandingsImage, createStatisticsImage, createPlayoffBracketImage, createBilanceImage } = require("../utils/fileUtils");
     const { createVersusImageForExport } = require("../routes/notificationService.js");
     const { getChosenSeason } = require('../utils/fileUtils');
 
@@ -3879,6 +3893,110 @@ teamsInGroup.forEach((team, index) => {
                 const title = statisticsTitle || `Statistiky tipujících - ${selectedLiga}`;
                 buffer = await createStatisticsImage(usersStats, title, watermark !== 'false', customSettings);
                 filename = `statistics-${selectedLiga}-${timestamp}.png`;
+                break;
+            }
+            case 'bilance': {
+                const { selectedLiga, selectedSeason: reqSeason, bilanceTitle, bilanceScope, bilanceResultsCount, bilanceStats, bilanceCompare } = req.body;
+                if (!selectedLiga) return res.status(400).json({ error: 'Chybí vybraná liga' });
+
+                const [allUsers, allMatches, allTeams] = await Promise.all([
+                    Users.findAll(),
+                    Matches.findAll(),
+                    Teams.findAll()
+                ]);
+
+                const username = req.session.user;
+                const currentUser = allUsers.find(u => u.username === username);
+                const userTips = currentUser?.tips?.[reqSeason]?.[selectedLiga] || [];
+
+                const calculatePoints = (tip, match) => {
+                    if (!tip || !match.result || tip.winner !== match.result.winner) return 0;
+                    if (!match.isPlayoff) return 1;
+                    const bo = match.bo || 1;
+                    if (bo === 1) {
+                        const tH = tip.scoreHome ?? 0;
+                        const tA = tip.scoreAway ?? 0;
+                        const diff = Math.abs(tH - (match.result.scoreHome || 0)) + Math.abs(tA - (match.result.scoreAway || 0));
+                        if (diff === 0) return 5;
+                        if (diff === 1) return 4;
+                        if (diff === 2) return 3;
+                        return 1;
+                    }
+                    const realLoserWins = match.result.winner === 'home' ? (match.result.scoreAway || 0) : (match.result.scoreHome || 0);
+                    return parseInt(tip.loserWins, 10) === realLoserWins ? 3 : 1;
+                };
+
+                const allFinished = allMatches.filter(m =>
+                    String(m.season) === String(reqSeason) &&
+                    String(m.liga) === String(selectedLiga) &&
+                    m.result
+                ).sort((a, b) => new Date(b.datetime || b.date) - new Date(a.datetime || a.date));
+
+                // Filtr období
+                const scope = bilanceScope || 'all';
+                let finishedMatches = allFinished;
+                if (scope === 'regular') finishedMatches = allFinished.filter(m => !m.isPlayoff);
+                else if (scope === 'playoff') finishedMatches = allFinished.filter(m => m.isPlayoff);
+                else if (scope === 'last5') finishedMatches = allFinished.slice(0, 5);
+                else if (scope === 'last10') finishedMatches = allFinished.slice(0, 10);
+
+                let totalEarned = 0;
+                let correct = 0;
+                finishedMatches.forEach(m => {
+                    const tip = userTips.find(t => String(t.matchId) === String(m.id));
+                    const pts = calculatePoints(tip, m);
+                    totalEarned += pts;
+                    if (pts > 0) correct++;
+                });
+
+                const total = finishedMatches.length;
+                const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+
+                // Průměrná úspěšnost komunity (jen uživatelé, kteří na dané zápasy tipovali)
+                let avgPct = null;
+                if (bilanceCompare === 'avg' && finishedMatches.length > 0) {
+                    const userPcts = allUsers.map(u => {
+                        const tips = u.tips?.[reqSeason]?.[selectedLiga] || [];
+                        let c = 0, t = 0;
+                        finishedMatches.forEach(m => {
+                            const tip = tips.find(tp => String(tp.matchId) === String(m.id) && tp.winner);
+                            if (!tip) return;
+                            t++;
+                            if (calculatePoints(tip, m) > 0) c++;
+                        });
+                        return t > 0 ? (c / t) * 100 : null;
+                    }).filter(v => v !== null);
+                    if (userPcts.length > 0) {
+                        avgPct = Math.round(userPcts.reduce((a, b) => a + b, 0) / userPcts.length);
+                    }
+                }
+
+                const resultsCount = Math.max(0, Math.min(parseInt(bilanceResultsCount, 10) || 5, 10));
+                const recentResults = finishedMatches.slice(0, resultsCount).map(m => {
+                    const homeTeam = allTeams.find(t => String(t.id) === String(m.homeTeamId));
+                    const awayTeam = allTeams.find(t => String(t.id) === String(m.awayTeamId));
+                    const userTip = userTips.find(t => String(t.matchId) === String(m.id));
+                    const pts = calculatePoints(userTip, m);
+                    return {
+                        homeName: homeTeam?.name || 'Domácí',
+                        awayName: awayTeam?.name || 'Hosté',
+                        score: `${m.result.scoreHome}:${m.result.scoreAway}`,
+                        ot: !!m.result.ot,
+                        userPicked: userTip?.winner === 'home' ? homeTeam?.name : (userTip?.winner === 'away' ? awayTeam?.name : null),
+                        isCorrect: pts > 0,
+                        points: pts
+                    };
+                });
+
+                const title = bilanceTitle || `Bilance – ${username}`;
+                const statsMode = bilanceStats || 'both';
+                buffer = await createBilanceImage({
+                    username, correct, total, points: totalEarned, pct, avgPct, recentResults,
+                    showPoints: statsMode === 'both' || statsMode === 'points',
+                    showPct: statsMode === 'both' || statsMode === 'pct',
+                    showResults: resultsCount > 0
+                }, title, watermark !== 'false', customSettings);
+                filename = `bilance-${selectedLiga}-${timestamp}.png`;
                 break;
             }
 
@@ -4714,6 +4832,7 @@ async function generateImage(type) {
         
         if (res.ok) {
             const result = await res.json();
+            window.lastExportResult = result;
             const preview = document.getElementById('preview-container');
             const img = document.getElementById('preview-img');
             const downloadBtn = document.getElementById('download-btn');
@@ -4747,6 +4866,62 @@ async function generateImage(type) {
     } finally {
         btn.disabled = false;
         btn.textContent = 'Vygenerovat obrázek';
+    }
+}
+
+async function shareExportImage() {
+    const result = window.lastExportResult;
+    if (!result || !result.url) return;
+    const shareBtn = document.getElementById('share-btn');
+    try {
+        const res = await fetch(result.url);
+        if (!res.ok) {
+            // Obrázek se nepodařilo načíst – rovnou fallback na download
+            const a = document.createElement('a');
+            a.href = result.url;
+            a.download = result.filename || 'export.png';
+            a.click();
+            if (shareBtn) {
+                shareBtn.textContent = 'Stahování…';
+                setTimeout(() => { shareBtn.textContent = 'Sdílet'; }, 2000);
+            }
+            return;
+        }
+        const blob = await res.blob();
+        const file = new File([blob], result.filename || 'export.png', { type: 'image/png' });
+
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            await navigator.share({ files: [file], title: 'Tipovačka – export' });
+            return;
+        }
+
+        if (navigator.clipboard && window.ClipboardItem) {
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+            if (shareBtn) {
+                shareBtn.textContent = 'Zkopírováno!';
+                setTimeout(() => { shareBtn.textContent = 'Sdílet'; }, 2000);
+            }
+            return;
+        }
+
+        const a = document.createElement('a');
+        a.href = result.url;
+        a.download = result.filename || 'export.png';
+        a.click();
+    } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        console.error('Sdílení obrázku selhalo:', err);
+        // Fallback: zkus alespoň stáhnout obrázek
+        try {
+            const a = document.createElement('a');
+            a.href = result.url;
+            a.download = result.filename || 'export.png';
+            a.click();
+        } catch (e) { /* ignore */ }
+        if (shareBtn) {
+            shareBtn.textContent = 'Chyba sdílení';
+            setTimeout(() => { shareBtn.textContent = 'Sdílet'; }, 2000);
+        }
     }
 }
 
@@ -4884,6 +5059,7 @@ html += `<section class="matches-container image-exporter-page">
             <button type="button" role="tab" data-type="winner" aria-selected="false" aria-controls="winner-section" class="image-type-btn" onclick="showImageType('winner', event)"><span class="exporter-tab-icon">🏆</span><span>Vítěz ligy</span><small>Oslava titulu</small></button>
             <button type="button" role="tab" data-type="standings" aria-selected="false" aria-controls="standings-section" class="image-type-btn" onclick="showImageType('standings', event)"><span class="exporter-tab-icon">📋</span><span>Tabulka</span><small>Základní část / playoff</small></button>
             <button type="button" role="tab" data-type="statistics" aria-selected="false" aria-controls="statistics-section" class="image-type-btn" onclick="showImageType('statistics', event)"><span class="exporter-tab-icon">📈</span><span>Statistiky</span><small>Výkony tipujících</small></button>
+            <button type="button" role="tab" data-type="bilance" aria-selected="false" aria-controls="bilance-section" class="image-type-btn" onclick="showImageType('bilance', event)"><span class="exporter-tab-icon">📤</span><span>Bilance</span><small>Tvůj týden do PNG</small></button>
         </div>
 
         <div class="exporter-workspace">
@@ -5226,6 +5402,81 @@ html += `<section class="matches-container image-exporter-page">
             </form>
         </div>
 
+        <div id="bilance-section" class="form-section">
+            <h3 style="color: #ff4500; margin-top: 0;">Export bilance tipování</h3>
+            <form id="bilance-form" onsubmit="event.preventDefault(); generateImage('bilance');">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Liga</label>
+                        <select name="selectedLiga" required>
+                            ${uniqueLeagues.map(l => `<option value="${l}" ${l === selectedLiga ? 'selected' : ''}>${l}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Sezóna</label>
+                        <select name="selectedSeason" required>
+                            ${seasonsFromTeams.map(s => `<option value="${s}" ${s === selectedSeason ? 'selected' : ''}>${s}</option>`).join('')}
+                        </select>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Období</label>
+                        <select name="bilanceScope">
+                            <option value="all">Celá sezóna</option>
+                            <option value="regular">Jen základní část</option>
+                            <option value="playoff">Jen playoff</option>
+                            <option value="last5">Posledních 5 zápasů</option>
+                            <option value="last10">Posledních 10 zápasů</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Počet výsledků na obrázku</label>
+                        <select name="bilanceResultsCount">
+                            <option value="10">10</option>
+                            <option value="9">9</option>
+                            <option value="8">8</option>
+                            <option value="7">7</option>
+                            <option value="6">6</option>
+                            <option value="5">5</option>
+                            <option value="4">4</option>
+                            <option value="3">3</option>
+                            <option value="2">2</option>
+                            <option value="1">1</option>
+                            <option value="0">Žádné</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Co zobrazit</label>
+                        <select name="bilanceStats">
+                            <option value="both">Body i úspěšnost</option>
+                            <option value="points">Jen body</option>
+                            <option value="pct">Jen úspěšnost</option>
+                            <option value="none">Bez čísel</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Porovnání</label>
+                        <select name="bilanceCompare">
+                            <option value="none">Bez porovnání</option>
+                            <option value="avg">Průměr komunity</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Nadpis obrázku</label>
+                    <input type="text" name="bilanceTitle" placeholder="např. Můj tipovací týden">
+                </div>
+                <div class="form-group watermark-option">
+                    <input type="checkbox" name="watermark" id="bilance-watermark" checked>
+                    <label for="bilance-watermark" style="margin: 0;">Přidat watermark</label>
+                </div>
+                <button type="submit" id="generate-btn-bilance" class="generate-btn">Vygenerovat obrázek</button>
+            </form>
+        </div>
+
         <div class="exporter-tools">
             <span>Další nástroje</span>
             <button type="button" class="exporter-tool-btn" data-tool="custom" aria-expanded="false" onclick="showExporterTool('custom', true)">🎨 Vzhled a branding</button>
@@ -5364,6 +5615,7 @@ html += `<section class="matches-container image-exporter-page">
                     <img id="preview-img" src="" alt="Náhled vygenerovaného obrázku">
                     <div class="exporter-preview-actions">
                         <a id="download-btn" href="" download class="download-btn">Stáhnout PNG</a>
+                        <button type="button" id="share-btn" class="exporter-open-btn exporter-share-btn" onclick="shareExportImage()">Sdílet</button>
                         <a id="open-preview-btn" href="" target="_blank" rel="noopener" class="exporter-open-btn">Otevřít samostatně</a>
                     </div>
                 </div>
@@ -5719,6 +5971,28 @@ router.get('/api/user-profile-h2h', requireLogin, async (req, res) => {
 
         const targetRank = userScores.findIndex(u => u.username === targetUsername) + 1;
 
+        // Nedávné výsledky cílového uživatele (pro rozšířený profilový modal)
+        const recentResults = seasonMatches
+            .filter(m => targetTips.some(t => String(t.matchId) === String(m.id) && t.winner))
+            .slice(0, 5)
+            .map(m => {
+                const tTip = targetTips.find(t => String(t.matchId) === String(m.id));
+                const homeTeam = allTeams.find(t => String(t.id) === String(m.homeTeamId));
+                const awayTeam = allTeams.find(t => String(t.id) === String(m.awayTeamId));
+                const pts = calculatePoints(tTip, m);
+                const pickedTeamName = tTip?.winner === 'home' ? homeTeam?.name : (tTip?.winner === 'away' ? awayTeam?.name : null);
+                return {
+                    homeName: homeTeam?.name || 'Domácí',
+                    awayName: awayTeam?.name || 'Hosté',
+                    homeLogo: homeTeam?.logo ? `/logoteamu/${homeTeam.logo}` : '/images/logo.png',
+                    awayLogo: awayTeam?.logo ? `/logoteamu/${awayTeam.logo}` : '/images/logo.png',
+                    score: `${m.result.scoreHome}:${m.result.scoreAway}${m.result.ot ? 'p' : ''}`,
+                    userPicked: pickedTeamName,
+                    isCorrect: pts > 0,
+                    points: pts
+                };
+            });
+
         res.json({
             currentUsername,
             targetUser: {
@@ -5731,7 +6005,8 @@ router.get('/api/user-profile-h2h', requireLogin, async (req, res) => {
             },
             isSelf,
             h2h,
-            topTeams
+            topTeams,
+            recentResults
         });
     } catch (err) {
         console.error('Chyba v /api/user-profile-h2h:', err);
@@ -5761,13 +6036,14 @@ router.get('/api/recent-activity', requireLogin, async (req, res) => {
         const currentUser = allUsers.find(u => u.username === username);
         const userTips = currentUser?.tips?.[selectedSeason]?.[selectedLiga] || [];
 
-        // Posledních až 8 dohraných zápasů
+        // Posledních až N dohraných zápasů (limit pro souhrnné statistiky)
+        const limit = Math.min(parseInt(req.query.limit, 10) || 8, 100);
         const finishedMatches = allMatches.filter(m =>
             String(m.season) === String(selectedSeason) &&
             String(m.liga) === String(selectedLiga) &&
             m.result
         ).sort((a, b) => new Date(b.datetime || b.date) - new Date(a.datetime || a.date))
-        .slice(0, 8);
+        .slice(0, limit);
 
         const calculatePoints = (tip, match) => {
             if (!tip || !match.result || tip.winner !== match.result.winner) return 0;
@@ -5842,6 +6118,416 @@ router.get('/api/recent-activity', requireLogin, async (req, res) => {
     } catch (err) {
         console.error('Chyba v /api/recent-activity:', err);
         res.status(500).json({ error: 'Chyba serveru při načítání nedávných výsledků.' });
+    }
+});
+
+
+// =========================================================
+// FAQ – uživatelská stránka
+// =========================================================
+router.get('/faq', requireLogin, async (req, res) => {
+    try {
+        const data = await prepareDashboardData(req, false, true);
+        const { username, selectedLiga, uniqueLeagues } = data;
+
+        const items = (await Faq.findAll().catch(() => []) || [])
+            .filter(item => item.active !== false)
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+
+        const faqHtml = items.length
+            ? items.map((item, idx) => `
+                <details class="faq-item">
+                    <summary class="faq-question">
+                        <span class="faq-num">${String(idx + 1).padStart(2, '0')}</span>
+                        <span class="faq-q-text">${escapeHtmlGlobal(item.question || '')}</span>
+                        <span class="faq-chevron"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></span>
+                    </summary>
+                    <div class="faq-answer">${item.answer || ''}</div>
+                </details>`).join('')
+            : '<div class="faq-empty"><p>Žádné otázky zatím nebyly přidány.</p></div>';
+
+        const html = `<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
+<title>FAQ – Tipovačka</title>
+<link rel="stylesheet" href="/css/modern-design.css?v=match-detail-20261129f" />
+<script src="/js/version-notification.js"></script>
+<link rel="icon" href="/images/logo.png">
+<style>
+    .faq-page { margin: 0 50px; padding: 28px 16px 60px; }
+    .faq-hero { margin-bottom: 26px; }
+    .faq-hero h1 { font-size: 28px; font-weight: 800; color: #fff; margin: 0 0 6px; letter-spacing: -0.5px; }
+    .faq-hero h1 span { color: var(--primary, #ff5500); }
+    .faq-hero p { color: var(--text-muted, #888); font-size: 14px; margin: 0; }
+    .faq-list { display: flex; flex-direction: column; gap: 10px; }
+    .faq-item { position: relative; background: var(--bg-surface, #1a1a1a); border: 1px solid var(--border-subtle, #2a2a2a); border-radius: 14px; transition: border-color 0.2s, box-shadow 0.2s; }
+    .faq-item:hover { border-color: rgba(255,85,0,0.35); }
+    .faq-item[open] { border-color: rgba(255,85,0,0.5); box-shadow: 0 4px 20px rgba(255,85,0,0.08); z-index: 20; }
+    .faq-question { padding: 16px 18px; font-size: 15px; font-weight: 700; color: #fff; cursor: pointer; list-style: none; display: flex; align-items: center; gap: 14px; }
+    .faq-question::-webkit-details-marker { display: none; }
+    .faq-num { font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 700; color: var(--primary, #ff5500); background: rgba(255,85,0,0.12); border-radius: 8px; padding: 3px 8px; flex-shrink: 0; }
+    .faq-q-text { flex: 1; }
+    .faq-chevron { color: var(--text-muted, #888); transition: transform 0.25s, color 0.25s; flex-shrink: 0; display: flex; }
+    .faq-item[open] .faq-chevron { transform: rotate(180deg); color: var(--primary, #ff5500); }
+    .faq-answer { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 30; background: var(--bg-surface, #1a1a1a); border: 1px solid rgba(255,85,0,0.4); border-radius: 14px; box-shadow: 0 12px 32px rgba(0,0,0,0.5); padding: 16px 20px; font-size: 14px; color: var(--text-muted, #aaa); line-height: 1.65; }
+    .faq-answer p { margin: 0 0 8px; }
+    .faq-answer p:last-child { margin-bottom: 0; }
+    .faq-answer ul { margin: 0 0 8px; padding-left: 20px; }
+    .faq-answer a { color: var(--primary, #ff5500); }
+    .faq-empty { text-align: center; color: var(--text-muted, #888); padding: 50px 0; font-size: 14px; background: var(--bg-surface, #1a1a1a); border: 1px dashed var(--border-subtle, #2a2a2a); border-radius: 14px; }
+    @media (max-width: 640px) { .faq-page { padding: 20px 10px 50px; } .faq-answer { padding: 14px 16px; } .faq-hero h1 { font-size: 22px; } }
+</style>
+</head>
+${renderNotificationScript(req.session.csrfToken || '')}
+<body class="usersite">
+${await renderUserHeader({
+    username,
+    selectedLiga,
+    uniqueLeagues,
+    activeTab: 'faq',
+    csrfToken: req.session.csrfToken || '',
+    timeWidgetHtml: await generateTimeWidget()
+})}
+<main class="faq-page">
+    <div class="faq-hero">
+        <h1>Často kladené <span>otázky</span></h1>
+        <p>Vše, co potřebuješ vědět o tipování. Nenašel jsi odpověď? Napiš adminovi.</p>
+    </div>
+    <div class="faq-list">
+        ${faqHtml}
+    </div>
+</main>
+</body>
+</html>`;
+        res.send(html);
+    } catch (err) {
+        console.error('Chyba v /faq:', err);
+        await renderErrorHtml(res, 'Při načítání FAQ se něco pokazilo. Zkus to znovu.', 500);
+    }
+});
+
+// =========================================================
+// KALENDÁŘ – měsíční pohled na zápasy
+// =========================================================
+router.get('/calendar', requireLogin, async (req, res) => {
+    try {
+        const data = await prepareDashboardData(req, false, true);
+        const { username, selectedSeason, selectedLiga, uniqueLeagues, teams } = data;
+
+        const allMatches = await Matches.findAll().catch(() => []);
+        const seasonMatches = (Array.isArray(allMatches) ? allMatches : [])
+            .filter(m => String(m.season) === String(selectedSeason))
+            .sort((a, b) => String(a.datetime || a.date || '').localeCompare(String(b.datetime || b.date || '')));
+
+        // Měsíc z query (YYYY-MM), default = aktuální měsíc v Praze
+        const nowPrague = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Prague' }));
+        const monthParam = typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month) ? req.query.month : null;
+        const [year, month] = monthParam ? monthParam.split('-').map(Number) : [nowPrague.getFullYear(), nowPrague.getMonth() + 1];
+        const daysInMonth = new Date(year, month, 0).getDate();
+        const firstWeekday = (new Date(year, month - 1, 1).getDay() + 6) % 7; // Po=0
+
+        const dayParam = typeof req.query.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.day) ? req.query.day : null;
+
+        // Skupina zápasů podle dne (pražský čas)
+        const matchesByDay = {};
+        seasonMatches.forEach(m => {
+            const dt = toPragueDateTime(m.datetime || m.date);
+            if (!dt) return;
+            const dayKey = dt.slice(0, 10);
+            if (!matchesByDay[dayKey]) matchesByDay[dayKey] = [];
+            matchesByDay[dayKey].push(m);
+        });
+
+        const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+        const todayMonthKey = `${nowPrague.getFullYear()}-${String(nowPrague.getMonth() + 1).padStart(2, '0')}`;
+        const todayKey = `${todayMonthKey}-${String(nowPrague.getDate()).padStart(2, '0')}`;
+
+        // Výchozí vybraný den: dnešek s zápasy, jinak první den s zápasy v měsíci, jinak dnešek/1. den
+        const monthDayKeys = Object.keys(matchesByDay).filter(k => k.startsWith(monthKey + '-')).sort();
+        let selectedDay = dayParam;
+        if (!selectedDay) {
+            if (monthDayKeys.includes(todayKey)) selectedDay = todayKey;
+            else if (monthDayKeys.length) selectedDay = monthDayKeys[0];
+            else selectedDay = todayKey.startsWith(monthKey) ? todayKey : `${monthKey}-01`;
+        }
+        const prevMonthDate = new Date(year, month - 2, 1);
+        const nextMonthDate = new Date(year, month, 1);
+        const prevMonthKey = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
+        const nextMonthKey = `${nextMonthDate.getFullYear()}-${String(nextMonthDate.getMonth() + 1).padStart(2, '0')}`;
+        const monthNames = ['leden', 'únor', 'březen', 'duben', 'květen', 'červen', 'červenec', 'srpen', 'září', 'říjen', 'listopad', 'prosinec'];
+        const weekdayNames = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
+
+        const baseQuery = `liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}`;
+
+        // Barvy pro ligy (tečky v buňkách kalendáře)
+        const ligaList = [...new Set(seasonMatches.map(m => String(m.liga || '')).filter(Boolean))];
+        const LIGA_COLORS = ['#ff5500', '#00d4ff', '#a855f7', '#22c55e', '#eab308', '#ec4899', '#3b82f6', '#f97316'];
+        const ligaColor = {};
+        ligaList.forEach((l, i) => { ligaColor[l] = LIGA_COLORS[i % LIGA_COLORS.length]; });
+
+        let cells = '';
+        for (let i = 0; i < firstWeekday; i++) cells += '<div class="cal-cell cal-empty"></div>';
+        for (let d = 1; d <= daysInMonth; d++) {
+            const dayKey = `${monthKey}-${String(d).padStart(2, '0')}`;
+            const dayMatches = matchesByDay[dayKey] || [];
+            const isSelected = dayParam === dayKey;
+            const isToday = dayKey === todayKey;
+            const dayLigas = [...new Set(dayMatches.map(m => String(m.liga || '')).filter(Boolean))];
+            const dotsHtml = dayLigas.length
+                ? `<span class="cal-liga-dots">${dayLigas.slice(0, 4).map(l => `<span class="cal-liga-dot" style="background:${ligaColor[l] || '#888'}" title="${escapeHtmlGlobal(l)}"></span>`).join('')}${dayLigas.length > 4 ? `<span class="cal-liga-dot cal-liga-dot--more">+${dayLigas.length - 4}</span>` : ''}</span>`
+                : '';
+            cells += `
+            <a href="/calendar?${baseQuery}&month=${monthKey}&day=${dayKey}" class="cal-cell ${isSelected ? 'cal-selected' : ''} ${isToday ? 'cal-today' : ''} ${dayMatches.length ? 'cal-has-matches' : ''}" title="${dayMatches.length} zápasů">
+                <span class="cal-day-num">${d}</span>
+                ${dotsHtml}
+            </a>`;
+        }
+
+        // Detail dne
+        let dayDetailHtml = '';
+        if (selectedDay && matchesByDay[selectedDay]) {
+            const dayMatches = matchesByDay[selectedDay];
+            const dayLabel = new Date(selectedDay + 'T12:00:00').toLocaleDateString('cs-CZ', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+            dayDetailHtml = `
+            <div class="cal-day-detail">
+                <h2>${dayLabel}</h2>
+                ${dayMatches.map(m => {
+                    const homeTeam = teams.find(t => String(t.id) === String(m.homeTeamId));
+                    const awayTeam = teams.find(t => String(t.id) === String(m.awayTeamId));
+                    const homeName = homeTeam?.name || '???';
+                    const awayName = awayTeam?.name || '???';
+                    const time = (toPragueDateTime(m.datetime || m.date) || '').slice(11, 16);
+                    const result = m.result ? `${m.result.scoreHome}:${m.result.scoreAway}${m.result.ot ? 'p' : ''}` : '';
+                    const typeBadge = m.isPlayoff ? `Playoff${m.bo > 1 ? ` BO${m.bo}` : ''}` : 'Základní část';
+                    const ligaName = escapeHtmlGlobal(String(m.liga || ''));
+                    return `
+                    <div class="cal-match-row" onclick="openMatchDetailModal('${escapeHtmlGlobal(String(m.id))}', { liga: '${ligaName}', season: '${escapeHtmlGlobal(String(m.season || selectedSeason))}', showMainLink: true })" role="button" tabindex="0" title="Detail zápasu">
+                        <span class="cal-match-time">${time}</span>
+                        <span class="cal-match-liga">${ligaName}</span>
+                        <span class="cal-match-teams">${escapeHtmlGlobal(homeName)} <span class="cal-vs">vs</span> ${escapeHtmlGlobal(awayName)}</span>
+                        ${result ? `<span class="cal-match-score">${result}</span>` : ''}
+                        <span class="cal-match-type">${typeBadge}</span>
+                    </div>`;
+                }).join('')}
+            </div>`;
+        } else if (selectedDay) {
+            dayDetailHtml = `<div class="cal-day-detail"><h2>Žádné zápasy</h2></div>`;
+        }
+
+        const html = `<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
+<title>Kalendář – Tipovačka</title>
+<link rel="stylesheet" href="/css/modern-design.css?v=match-detail-20261129f" />
+<script src="/js/version-notification.js"></script>
+<script src="/js/match-tips.js?v=h2h-fix7-20261129"></script>
+<link rel="icon" href="/images/logo.png">
+<style>
+    .calendar-page { max-width: none; width: 100%; padding: 24px 16px 60px; }
+    .cal-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; gap: 12px; flex-wrap: wrap; }
+    .cal-header h1 { font-size: 22px; font-weight: 800; color: #fff; margin: 0; text-transform: capitalize; }
+    .cal-nav { display: flex; gap: 8px; }
+    .cal-nav a { padding: 7px 14px; border-radius: 8px; background: var(--bg-surface, #1a1a1a); border: 1px solid var(--border-subtle, #2a2a2a); color: #fff; text-decoration: none; font-size: 13px; font-weight: 600; }
+    .cal-nav a:hover { border-color: var(--primary, #ff5500); }
+    .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; grid-auto-rows: 52px; }
+    .cal-weekday { text-align: center; font-size: 10px; font-weight: 700; color: var(--text-muted, #888); padding: 2px 0; text-transform: uppercase; }
+    .cal-cell { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: 8px; background: var(--bg-surface, #1a1a1a); border: 1px solid var(--border-subtle, #2a2a2a); text-decoration: none; color: #fff; font-size: 12px; font-weight: 600; transition: border-color 0.15s, background 0.15s; padding: 2px; }
+    .cal-cell:hover { border-color: var(--primary, #ff5500); }
+    .cal-cell.cal-empty { background: transparent; border: none; pointer-events: none; }
+    .cal-cell.cal-today { border-color: var(--primary, #ff5500); }
+    .cal-cell.cal-selected { background: var(--primary, #ff5500); border-color: var(--primary, #ff5500); }
+    .cal-cell.cal-selected .cal-day-num { color: #fff; }
+    .cal-day-num { font-size: 12px; line-height: 1; }
+    .cal-liga-dots { display: flex; gap: 3px; flex-wrap: wrap; justify-content: center; max-width: 100%; }
+    .cal-liga-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .cal-liga-dot--more { width: auto; height: auto; border-radius: 6px; background: rgba(255,255,255,0.15) !important; color: var(--text-muted, #888); font-size: 8px; font-weight: 700; padding: 0 3px; line-height: 1.4; }
+    .cal-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 12px; padding: 10px 14px; background: var(--bg-surface, #1a1a1a); border: 1px solid var(--border-subtle, #2a2a2a); border-radius: 10px; }
+    .cal-legend-item { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--text-muted, #aaa); }
+    .cal-day-detail { margin-top: 14px; background: var(--bg-surface, #1a1a1a); border: 1px solid var(--border-subtle, #2a2a2a); border-radius: 12px; padding: 12px 14px; }
+    .cal-day-detail h2 { font-size: 15px; font-weight: 800; color: #fff; margin: 0 0 8px; text-transform: capitalize; }
+    .cal-match-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
+    .cal-match-row:hover { background: rgba(255,255,255,0.05); border-color: var(--border-subtle, #2a2a2a); }
+    .cal-match-time { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--text-muted, #888); min-width: 34px; }
+    .cal-match-liga { font-size: 9px; font-weight: 700; color: var(--primary, #ff5500); background: rgba(255,85,0,0.12); border-radius: 7px; padding: 1px 6px; white-space: nowrap; text-transform: uppercase; letter-spacing: 0.3px; }
+    .cal-match-teams { flex: 1; font-size: 12px; font-weight: 600; color: #fff; }
+    .cal-vs { color: var(--text-muted, #888); font-weight: 400; margin: 0 3px; }
+    .cal-match-score { font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #fff; font-size: 12px; }
+    .cal-match-type { font-size: 9px; color: var(--text-muted, #888); background: rgba(255,255,255,0.06); border-radius: 7px; padding: 1px 6px; white-space: nowrap; }
+    @media (max-width: 640px) { .cal-cell { font-size: 11px; } .cal-match-teams { font-size: 11px; } .cal-grid { grid-auto-rows: 46px; } }
+</style>
+</head>
+${renderNotificationScript(req.session.csrfToken || '')}
+<body class="usersite">
+${await renderUserHeader({
+    username,
+    selectedLiga,
+    uniqueLeagues,
+    activeTab: 'calendar',
+    csrfToken: req.session.csrfToken || '',
+    timeWidgetHtml: await generateTimeWidget()
+})}
+<main class="calendar-page">
+    <div class="cal-header">
+        <h1>${monthNames[month - 1]} ${year}</h1>
+        <div class="cal-nav">
+            <a href="/calendar?${baseQuery}&month=${prevMonthKey}">← ${monthNames[prevMonthDate.getMonth()]} ${prevMonthDate.getFullYear()}</a>
+            <a href="/calendar?${baseQuery}&month=${todayMonthKey}">Dnes</a>
+            <a href="/calendar?${baseQuery}&month=${nextMonthKey}">${monthNames[nextMonthDate.getMonth()]} ${nextMonthDate.getFullYear()} →</a>
+        </div>
+    </div>
+    <div class="cal-grid">
+        ${weekdayNames.map(w => `<div class="cal-weekday">${w}</div>`).join('')}
+        ${cells}
+    </div>
+    ${ligaList.length ? `
+    <div class="cal-legend">
+        ${ligaList.map(l => `<span class="cal-legend-item"><span class="cal-liga-dot" style="background:${ligaColor[l] || '#888'}"></span>${escapeHtmlGlobal(l)}</span>`).join('')}
+    </div>` : ''}
+    ${dayDetailHtml}
+</main>
+</body>
+</html>`;
+        res.send(html);
+    } catch (err) {
+        console.error('Chyba v /calendar:', err);
+        await renderErrorHtml(res, 'Při načítání kalendáře se něco pokazilo. Zkus to znovu.', 500);
+    }
+});
+
+// =========================================================
+// API: DETAIL ZÁPASU (modal na hlavní stránce)
+// =========================================================
+router.get('/api/match-detail', requireLogin, async (req, res) => {
+    try {
+        const matchId = req.query.matchId;
+        if (!matchId) return res.status(400).json({ error: 'Chybí ID zápasu.' });
+
+        const chosenSeason = await ChosenSeason.findAll();
+        const selectedSeason = req.query.season || chosenSeason;
+        const allowedLeagues = await getAllowedLeagues(selectedSeason);
+        const settingsData = await Settings.findAll();
+        const defaultLeagueForSeason = settingsData?.defaultLeague?.[selectedSeason];
+        const selectedLiga = req.query.liga || defaultLeagueForSeason || allowedLeagues[0] || '';
+
+        const [allUsers, allMatches, allTeams] = await Promise.all([
+            Users.findAll(),
+            Matches.findAll(),
+            Teams.findAll()
+        ]);
+
+        const match = allMatches.find(m =>
+            String(m.id) === String(matchId) &&
+            String(m.season) === String(selectedSeason) &&
+            String(m.liga) === String(selectedLiga)
+        );
+        if (!match) return res.status(404).json({ error: 'Zápas nenalezen.' });
+
+        const homeTeam = allTeams.find(t => String(t.id) === String(match.homeTeamId));
+        const awayTeam = allTeams.find(t => String(t.id) === String(match.awayTeamId));
+        const username = req.session.user;
+        const currentUser = allUsers.find(u => u.username === username);
+        const myTips = currentUser?.tips?.[selectedSeason]?.[selectedLiga] || [];
+        const myTip = myTips.find(t => String(t.matchId) === String(match.id)) || null;
+
+        const matchStartPrague = toPragueDateTime(match.datetime || match.date);
+        const currentPragueTimeISO = toPragueDateTime(new Date());
+        const isStarted = match.locked === true || match.postponed || Boolean(matchStartPrague && matchStartPrague <= currentPragueTimeISO);
+        const deadlineEpoch = (!isStarted && matchStartPrague) ? pragueWallTimeToEpoch(matchStartPrague) : null;
+
+        // Vzájemná střetnutí (H2H) – všechny odehrané zápasy obou týmů v dané lize napříč sezónami
+        const h2hMatches = allMatches
+            .filter(m => String(m.liga) === String(selectedLiga) && m.result &&
+                String(m.id) !== String(match.id) &&
+                [String(m.homeTeamId), String(m.awayTeamId)].includes(String(match.homeTeamId)) &&
+                [String(m.homeTeamId), String(m.awayTeamId)].includes(String(match.awayTeamId)))
+            .sort((a, b) => String(b.datetime || b.date || '').localeCompare(String(a.datetime || a.date || '')));
+
+        const h2hList = h2hMatches.slice(0, 6).map(m => {
+            const hm = allTeams.find(t => String(t.id) === String(m.homeTeamId));
+            const am = allTeams.find(t => String(t.id) === String(m.awayTeamId));
+            return {
+                id: m.id,
+                date: toPragueDateTime(m.datetime || m.date),
+                season: m.season,
+                isPlayoff: !!m.isPlayoff,
+                bo: m.bo || 1,
+                homeTeamId: m.homeTeamId,
+                awayTeamId: m.awayTeamId,
+                homeName: hm?.name || 'Domácí',
+                awayName: am?.name || 'Hosté',
+                homeLogo: hm?.logo ? `/logoteamu/${hm.logo}` : '/images/logo.png',
+                awayLogo: am?.logo ? `/logoteamu/${am.logo}` : '/images/logo.png',
+                score: `${m.result.scoreHome}:${m.result.scoreAway}${m.result.ot ? 'p' : ''}`,
+                winnerTeamId: m.result.winner === 'home' ? m.homeTeamId : (m.result.winner === 'away' ? m.awayTeamId : null),
+                playedMatches: (m.playedMatches || []).map(pm => ({
+                    scoreHome: pm.scoreHome,
+                    scoreAway: pm.scoreAway,
+                    ot: !!pm.ot,
+                    sideSwap: !!pm.sideSwap
+                }))
+            };
+        });
+
+        let h2hStats = null;
+        if (h2hMatches.length > 0) {
+            let homeWins = 0, awayWins = 0, draws = 0, totalGoals = 0;
+            h2hMatches.forEach(m => {
+                const sH = m.result.scoreHome || 0;
+                const sA = m.result.scoreAway || 0;
+                totalGoals += sH + sA;
+                if (sH === sA) { draws++; return; }
+                const winnerTeamId = m.result.winner === 'home' ? m.homeTeamId : m.awayTeamId;
+                if (String(winnerTeamId) === String(match.homeTeamId)) homeWins++;
+                else if (String(winnerTeamId) === String(match.awayTeamId)) awayWins++;
+            });
+            h2hStats = {
+                total: h2hMatches.length,
+                homeWins,
+                awayWins,
+                draws,
+                avgGoals: (totalGoals / h2hMatches.length).toFixed(2)
+            };
+        }
+
+        res.json({
+            match: {
+                id: match.id,
+                homeTeamId: match.homeTeamId,
+                awayTeamId: match.awayTeamId,
+                homeName: homeTeam?.name || 'Domácí',
+                awayName: awayTeam?.name || 'Hosté',
+                homeLogo: homeTeam?.logo ? `/logoteamu/${homeTeam.logo}` : '/images/logo.png',
+                awayLogo: awayTeam?.logo ? `/logoteamu/${awayTeam.logo}` : '/images/logo.png',
+                datetime: matchStartPrague,
+                liga: match.liga,
+                season: match.season,
+                isPlayoff: !!match.isPlayoff,
+                bo: match.bo || 1,
+                postponed: !!match.postponed,
+                locked: match.locked === true,
+                result: match.result || null,
+                playedMatches: match.playedMatches || []
+            },
+            myTip,
+            isStarted,
+            deadlineEpoch,
+            h2h: { stats: h2hStats, matches: h2hList }
+        });
+    } catch (err) {
+        console.error('Chyba v /api/match-detail:', err);
+        res.status(500).json({ error: 'Chyba serveru při načítání detailu zápasu.' });
     }
 });
 

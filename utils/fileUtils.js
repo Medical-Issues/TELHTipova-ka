@@ -2783,6 +2783,95 @@ async function createStatisticsImage(usersStats, title, withWatermark = true, cu
     return out.toBuffer('image/png');
 }
 
+async function createBilanceImage(data, title, withWatermark = true, customSettings = {}) {
+    const { createCanvas } = require('canvas');
+    const width = 1200;
+    const resultRows = (data.recentResults || []).slice(0, 10);
+    const rowH = 76;
+    const rowGap = 10;
+    const height = data.showResults === false ? 640 : Math.max(640, 165 + resultRows.length * (rowH + rowGap) + 45);
+    const canvas = createCanvas(width, height);
+    const ctx = canvas.getContext('2d');
+
+    const theme = brand.resolveTheme(customSettings);
+    const accentColor = theme.accentColor;
+    const textColor = theme.textColor;
+
+    await drawBrandedBackground(ctx, width, height, customSettings);
+    brand.drawFrame(ctx, width, height, theme);
+    brand.drawHeader(ctx, theme, {
+        x: 36,
+        y: 34,
+        kicker: 'BILANCE',
+        title: title || 'Můj tipovací týden',
+        maxWidth: width - 320,
+        meta: data.username ? `@${data.username}` : null,
+        metaX: width - 40
+    });
+
+    const pad = 60;
+    const correct = data.correct || 0;
+    const total = data.total || 0;
+    const points = data.points || 0;
+    const pct = data.pct || 0;
+
+    // Velké číslo správných tipů
+    brand.drawText(ctx, `${correct}/${total}`, pad, 300, { size: 110, color: accentColor, align: 'left' });
+    brand.drawText(ctx, 'správných tipů', pad, 385, { size: 26, weight: 'normal', color: theme.soft, align: 'left' });
+
+    // Chipy: body + úspěšnost + volitelné porovnání
+    const chips = [];
+    if (data.showPoints !== false) chips.push({ text: `+${points} bodů`, color: accentColor });
+    if (data.showPct !== false) chips.push({ text: `${pct}% úspěšnost`, color: pct >= 50 ? accentColor : '#f59e0b' });
+    if (data.avgPct != null) chips.push({ text: `Průměr: ${data.avgPct}%`, color: theme.muted });
+    let chipX = pad;
+    chips.forEach(chip => {
+        ctx.font = brand.font(20);
+        const chipW = ctx.measureText(chip.text).width + 48;
+        brand.drawCard(ctx, chipX, 445, chipW, 54, { fill: theme.card, radius: 27, stripe: null, border: brand.withAlpha(accentColor, 0.35) });
+        brand.drawText(ctx, chip.text, chipX + chipW / 2, 472, { size: 20, color: chip.color, align: 'center' });
+        chipX += chipW + 16;
+    });
+
+    // Pravá část – poslední výsledky
+    if (data.showResults !== false) {
+        const listX = 660;
+        const listW = width - pad - listX;
+        brand.drawText(ctx, 'POSLEDNÍ VÝSLEDKY', listX, 140, { size: 14, weight: 'normal', color: theme.muted, align: 'left' });
+
+        const rows = resultRows;
+        rows.forEach((r, i) => {
+            const y = 165 + i * (rowH + rowGap);
+            brand.drawCard(ctx, listX, y, listW, rowH, { fill: theme.card, radius: 14, stripe: null });
+
+            // ✓/✗ kolečko
+            ctx.fillStyle = r.isCorrect ? accentColor : '#f87171';
+            ctx.beginPath();
+            ctx.arc(listX + 30, y + rowH / 2, 14, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.font = brand.font(16);
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(r.isCorrect ? '✓' : '✗', listX + 30, y + rowH / 2 + 1);
+
+            const ptsText = r.points > 0 ? `+${r.points}b` : '0b';
+            brand.drawText(ctx, `${r.homeName} vs ${r.awayName}`, listX + 56, y + 26, { size: 17, color: textColor, align: 'left', maxWidth: listW - 130 });
+            brand.drawText(ctx, `${r.score}${r.ot ? 'p' : ''} · tip: ${r.userPicked || '?'} · ${ptsText}`, listX + 56, y + 52, { size: 13, weight: 'normal', color: theme.muted, align: 'left', maxWidth: listW - 130 });
+        });
+
+        if (rows.length === 0) {
+            brand.drawText(ctx, 'Zatím žádné vyhodnocené zápasy', listX, 300, { size: 16, weight: 'normal', color: theme.muted, align: 'left' });
+        }
+    }
+
+    if (withWatermark) {
+        await drawWatermark(ctx, width, height, customSettings);
+    }
+
+    return canvas.toBuffer('image/png');
+}
+
 async function createPlayoffBracketImage(data, withWatermark = true, customSettings = {}) {
     const { createCanvas } = require('canvas');
     const { playoffData, matches, teams, selectedLiga, title, standings } = data;
@@ -3268,6 +3357,7 @@ function getAvailableImages() {
 module.exports = {
     createStandingsImage,
     createStatisticsImage,
+    createBilanceImage,
     createPlayoffBracketImage,
     requireLogin,
     requireAdmin,
