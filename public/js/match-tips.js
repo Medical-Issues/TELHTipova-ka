@@ -408,7 +408,7 @@ window.openMatchDetailModal = function(matchId, opts) {
             return res.json();
         })
         .then(data => {
-            const { match, myTip, isStarted, deadlineEpoch, h2h } = data;
+            const { match, myTip, isStarted, h2h } = data;
             const m = match;
 
             const badges = [];

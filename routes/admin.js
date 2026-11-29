@@ -13255,7 +13255,7 @@ function escapeHtmlFaq(value = '') {
     }[char]));
 }
 
-// FAQ odpověď: čistý text se převede na HTML (odstavce), HTML zůstane jak je (zpětná kompatibilita)
+/* FAQ odpověď: čistý text se převede na HTML (odstavce), HTML zůstane jak je (zpětná kompatibilita)*/
 function faqAnswerToHtml(raw) {
     const text = String(raw || '').trim();
     if (!text) return '';
@@ -13438,7 +13438,7 @@ router.post('/faq/save', express.urlencoded({ extended: true }), requireAdmin, a
         const entry = {
             id: id || crypto.randomUUID(),
             question: questionTrim,
-            answer: (answer || '').trim(),
+            answer: faqAnswerToHtml(answer),
             order: parseInt(order, 10) || 0,
             active: active === 'on',
             createdAt: new Date().toISOString()
