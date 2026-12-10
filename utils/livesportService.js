@@ -805,6 +805,10 @@ function extractTournamentIds(html) {
  * Feed URL: https://1.flashwall.ninja/1/x/feed/to_{tournamentId}_{stageId}_1
  */
 async function fetchStandingsFromFeed(tournamentId, stageId, dbTeams, liga, refererUrl, feedSign) {
+    if (!/^[A-Za-z0-9_-]+$/.test(String(tournamentId)) || !/^[A-Za-z0-9_-]+$/.test(String(stageId))) {
+        console.log('⚠️ Neplatné ID turnaje nebo fáze, feed request přeskočen');
+        return [];
+    }
     const feedUrl = `https://1.flashscore.ninja/1/x/feed/to_${tournamentId}_${stageId}_1`;
 
     try {
@@ -860,7 +864,7 @@ async function fetchStandingsFromLivesport(options) {
     try {
         // 1. Pokud URL je hokej.cz, použijeme specifickou extrakci
         if (url.includes('hokej.cz')) {
-            const response = await axios.get(buildValidatedUrl(feedUrl), {
+            const response = await axios.get(buildValidatedUrl(url), {
                 headers: {
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
@@ -883,7 +887,7 @@ async function fetchStandingsFromLivesport(options) {
 
         // 2. Pokud URL není Livesport ani hokej.cz, zkusíme přímou extrakci (isport.blesk.cz mají statické tabulky)
         if (!url.includes('livesport.cz') && !url.includes('flashscore.com')) {
-            const response = await axios.get(buildValidatedUrl(feedUrl), {
+            const response = await axios.get(buildValidatedUrl(url), {
                 headers: {
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
@@ -947,7 +951,7 @@ async function fetchStandingsFromLivesport(options) {
         }
 
         // 2. Nejprve zkusíme HTML - pro starší stránky
-        const response = await axios.get(buildValidatedUrl(feedUrl), {
+        const response = await axios.get(buildValidatedUrl(url), {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
                 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
@@ -975,9 +979,9 @@ async function fetchStandingsFromLivesport(options) {
         }
 
         // 2. Pokud máme tournament ID, zkusíme API
-        if (tournamentId) {
+        if (tournamentId && /^[A-Za-z0-9_-]+$/.test(String(tournamentId))) {
             console.log(`🔍 Nalezeno tournament ID: ${tournamentId}`);
-            
+
             const apiUrls = [
                 `https://www.livesport.cz/api/v1/tournament/${tournamentId}/standings`,
                 `https://www.livesport.cz/api/v2/tournament/${tournamentId}/standings`,
@@ -1184,7 +1188,7 @@ async function fetchMatchesFromLivesport(options) {
         const seasonToUse = getSeasonFromUrl(url) || season;
 
         // 3. Stažení stránky
-        const response = await axios.get(buildValidatedUrl(feedUrl), {
+        const response = await axios.get(buildValidatedUrl(url), {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
                 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
@@ -1260,7 +1264,7 @@ async function fetchMatchesFromLivesport(options) {
 
         // Pokus 2: Přímé volání API - použijeme reálné ID z HTML nebo kategorii
         const apiId = realTournamentId || tournamentId;
-        if (events.length === 0 && apiId) {
+        if (events.length === 0 && apiId && /^[A-Za-z0-9_-]+$/.test(String(apiId))) {
             const seasonYear = seasonToUse ? `20${seasonToUse.split('/')[0]}-20${seasonToUse.split('/')[1]}` : '2025-2026';
             
             const apiUrls = [
