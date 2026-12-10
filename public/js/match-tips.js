@@ -77,6 +77,15 @@ function escapeHtmlClient(str) {
     }[c]));
 }
 
+function safeLogoUrl(url) {
+    if (!url) return '';
+    const str = String(url).trim();
+    if (str.startsWith('/') || str.startsWith('https://') || str.startsWith('http://')) {
+        return escapeHtmlClient(str);
+    }
+    return '';
+}
+
 window.openUserProfileModal = function(targetUsername) {
     if (!targetUsername) return;
     const container = getOrCreateModalContainer();
@@ -104,8 +113,8 @@ window.openUserProfileModal = function(targetUsername) {
             return res.json();
         })
         .then(data => {
-            const {targetUser, isSelf, h2h, topTeams, recentResults } = data;
-            const initial = (targetUser.username || '?')[0].toUpperCase();
+            const { targetUser, isSelf, h2h, topTeams, recentResults } = data;
+            const initial = escapeHtmlClient((targetUser.username || '?')[0].toUpperCase());
 
             let h2hHtml = '';
             if (!isSelf && h2h) {
@@ -118,20 +127,20 @@ window.openUserProfileModal = function(targetUsername) {
                         <div class="modal-section-title">⚔️ Poslední přímé souboje (odlišné tipy)</div>
                         <div class="recent-duels-list">
                             ${h2h.recentDuels.map(d => {
-                                const iWon = d.myPts > d.targetPts;
-                                const heWon = d.targetPts > d.myPts;
-                                return `
+                        const iWon = d.myPts > d.targetPts;
+                        const heWon = d.targetPts > d.myPts;
+                        return `
                                 <div class="recent-duel-item">
                                     <div class="recent-duel-match">
                                         <span class="recent-duel-teams">${escapeHtmlClient(d.homeName)} vs ${escapeHtmlClient(d.awayName)}</span>
                                         <span class="recent-duel-score">${escapeHtmlClient(d.score)}</span>
                                     </div>
                                     <div class="recent-duel-picks">
-                                        <span class="pick-badge ${iWon ? 'win' : (heWon ? 'loss' : '')}" title="Tvůj tip">Ty: ${escapeHtmlClient(d.myPick)} (${d.myPts}b)</span>
-                                        <span class="pick-badge ${heWon ? 'win' : (iWon ? 'loss' : '')}" title="Tip soupeře">${escapeHtmlClient(targetUser.username)}: ${escapeHtmlClient(d.targetPick)} (${d.targetPts}b)</span>
+                                        <span class="pick-badge ${iWon ? 'win' : (heWon ? 'loss' : '')}" title="Tvůj tip">Ty: ${escapeHtmlClient(d.myPick)} (${Number(d.myPts) || 0}b)</span>
+                                        <span class="pick-badge ${heWon ? 'win' : (iWon ? 'loss' : '')}" title="Tip soupeře">${escapeHtmlClient(targetUser.username)}: ${escapeHtmlClient(d.targetPick)} (${Number(d.targetPts) || 0}b)</span>
                                     </div>
                                 </div>`;
-                            }).join('')}
+                    }).join('')}
                         </div>
                     `;
                 } else {
@@ -146,28 +155,28 @@ window.openUserProfileModal = function(targetUsername) {
                     <div class="h2h-duel-card">
                         <div class="h2h-duel-header">
                             <span>Vzájemná bilance</span>
-                            <span>${h2h.agreedCount + h2h.disagreedCount} společných tipů</span>
+                            <span>${(Number(h2h.agreedCount) || 0) + (Number(h2h.disagreedCount) || 0)} společných tipů</span>
                         </div>
                         <div class="h2h-scoreboard">
                             <div class="h2h-player ${isMeLeading ? 'winner' : ''}">
                                 <span class="h2h-player-label">Ty</span>
-                                <span class="h2h-player-score">${h2h.myWins}</span>
+                                <span class="h2h-player-score">${Number(h2h.myWins) || 0}</span>
                             </div>
                             <div class="h2h-vs-center">
                                 <span class="h2h-vs-badge">VS</span>
-                                <span class="h2h-draws-label">${h2h.draws} remíz</span>
+                                <span class="h2h-draws-label">${Number(h2h.draws) || 0} remíz</span>
                             </div>
                             <div class="h2h-player ${isTargetLeading ? 'winner' : ''}">
                                 <span class="h2h-player-label">${escapeHtmlClient(targetUser.username)}</span>
-                                <span class="h2h-player-score">${h2h.targetWins}</span>
+                                <span class="h2h-player-score">${Number(h2h.targetWins) || 0}</span>
                             </div>
                         </div>
                         <div class="h2h-agreement-bar">
-                            <div class="h2h-agreement-fill" style="width: ${h2h.agreementPct}%;"></div>
+                            <div class="h2h-agreement-fill" style="width: ${Math.min(100, Math.max(0, Number(h2h.agreementPct) || 0))}%;"></div>
                         </div>
                         <div class="h2h-agreement-text">
-                            <span>Míra shody: <strong>${h2h.agreementPct}%</strong></span>
-                            <span>${h2h.agreedCount} shodných tipů</span>
+                            <span>Míra shody: <strong>${Number(h2h.agreementPct) || 0}%</strong></span>
+                            <span>${Number(h2h.agreedCount) || 0} shodných tipů</span>
                         </div>
                     </div>
                     ${duelsListHtml}
@@ -188,10 +197,10 @@ window.openUserProfileModal = function(targetUsername) {
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 10px;">
                         ${topTeams.map(t => `
                             <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: var(--radius-sm, 6px); padding: 10px; display: flex; align-items: center; gap: 10px;">
-                                <img src="${t.logo}" alt="" style="width: 26px; height: 26px; object-fit: contain;">
+                                <img src="${safeLogoUrl(t.logo)}" alt="" style="width: 26px; height: 26px; object-fit: contain;">
                                 <div style="flex: 1; min-width: 0;">
                                     <div style="font-weight: 700; color: #fff; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtmlClient(t.name)}</div>
-                                    <div style="font-size: 11px; color: var(--accent-green, #22c55e); font-weight: 600;">${t.pct}% (${t.correct}/${t.total})</div>
+                                    <div style="font-size: 11px; color: var(--accent-green, #22c55e); font-weight: 600;">${Number(t.pct) || 0}% (${Number(t.correct) || 0}/${Number(t.total) || 0})</div>
                                 </div>
                             </div>
                         `).join('')}
@@ -208,16 +217,16 @@ window.openUserProfileModal = function(targetUsername) {
                             <div class="activity-match-card">
                                 <div class="activity-match-top">
                                     <div class="activity-teams">
-                                        <img src="${m.homeLogo}" alt="">
+                                        <img src="${safeLogoUrl(m.homeLogo)}" alt="">
                                         <span>${escapeHtmlClient(m.homeName)}</span>
                                         <span style="color: var(--text-dim); margin: 0 2px;">vs</span>
                                         <span>${escapeHtmlClient(m.awayName)}</span>
-                                        <img src="${m.awayLogo}" alt="">
+                                        <img src="${safeLogoUrl(m.awayLogo)}" alt="">
                                     </div>
-                                    <span class="activity-score-badge">${m.score}</span>
+                                    <span class="activity-score-badge">${escapeHtmlClient(m.score)}</span>
                                 </div>
                                 <div class="activity-match-bottom">
-                                    <span class="activity-tip-badge ${m.isCorrect ? 'correct' : 'wrong'}">${m.isCorrect ? '✓' : '✗'} Tip: ${escapeHtmlClient(m.userPicked || '?')} (${m.points > 0 ? '+' + m.points + 'b' : '0b'})</span>
+                                    <span class="activity-tip-badge ${m.isCorrect ? 'correct' : 'wrong'}">${m.isCorrect ? '✓' : '✗'} Tip: ${escapeHtmlClient(m.userPicked || '?')} (${m.points > 0 ? '+' + Number(m.points) + 'b' : '0b'})</span>
                                 </div>
                             </div>
                         `).join('')}
@@ -237,10 +246,10 @@ window.openUserProfileModal = function(targetUsername) {
                                 ${isSelf ? '<span class="modal-rank-badge" style="color: var(--primary, #ff5500); border-color: rgba(255,85,0,0.4); font-size: 10px;">Ty</span>' : ''}
                             </h3>
                             <div class="modal-user-stats-strip">
-                                <span class="modal-rank-badge">#${targetUser.rank} v lize</span>
-                                <span><strong>${targetUser.points}</strong> bodů</span>
-                                <span><strong>${targetUser.pct}%</strong> úspěšnost</span>
-                                <span>(${targetUser.correct} z ${targetUser.totalTipped})</span>
+                                <span class="modal-rank-badge">#${Number(targetUser.rank) || 0} v lize</span>
+                                <span><strong>${Number(targetUser.points) || 0}</strong> bodů</span>
+                                <span><strong>${Number(targetUser.pct) || 0}%</strong> úspěšnost</span>
+                                <span>(${Number(targetUser.correct) || 0} z ${Number(targetUser.totalTipped) || 0})</span>
                             </div>
                         </div>
                     </div>
@@ -291,7 +300,9 @@ window.openRecentActivityModal = function() {
         })
         .then(data => {
             const { results, totalEarned, totalPossible } = data;
-            const pct = totalPossible > 0 ? Math.round((totalEarned / totalPossible) * 100) : 0;
+            const safeTotalEarned = Number(totalEarned) || 0;
+            const safeTotalPossible = Number(totalPossible) || 0;
+            const pct = safeTotalPossible > 0 ? Math.round((safeTotalEarned / safeTotalPossible) * 100) : 0;
 
             let matchesListHtml;
             if (results && results.length > 0) {
@@ -300,26 +311,26 @@ window.openRecentActivityModal = function() {
                     if (!m.userPicked) {
                         tipBadgeHtml = `<span class="activity-tip-badge untipped">Netipováno (0b)</span>`;
                     } else if (m.isCorrect) {
-                        tipBadgeHtml = `<span class="activity-tip-badge correct">✓ Tip: ${escapeHtmlClient(m.userPicked)} (+${m.points}b)</span>`;
+                        tipBadgeHtml = `<span class="activity-tip-badge correct">✓ Tip: ${escapeHtmlClient(m.userPicked)} (+${Number(m.points) || 0}b)</span>`;
                     } else {
                         tipBadgeHtml = `<span class="activity-tip-badge wrong">✗ Tip: ${escapeHtmlClient(m.userPicked)} (0b)</span>`;
                     }
 
-                    const totalCommunity = m.community.home + m.community.away;
-                    const correctCount = m.winner === 'home' ? m.community.home : (m.winner === 'away' ? m.community.away : 0);
+                    const totalCommunity = (Number(m.community.home) || 0) + (Number(m.community.away) || 0);
+                    const correctCount = m.winner === 'home' ? (Number(m.community.home) || 0) : (m.winner === 'away' ? (Number(m.community.away) || 0) : 0);
                     const communityPct = totalCommunity > 0 ? Math.round((correctCount / totalCommunity) * 100) : 0;
 
                     return `
                         <div class="activity-match-card">
                             <div class="activity-match-top">
                                 <div class="activity-teams">
-                                    <img src="${m.homeLogo}" alt="">
+                                    <img src="${safeLogoUrl(m.homeLogo)}" alt="">
                                     <span>${escapeHtmlClient(m.homeName)}</span>
                                     <span style="color: var(--text-dim); margin: 0 2px;">vs</span>
                                     <span>${escapeHtmlClient(m.awayName)}</span>
-                                    <img src="${m.awayLogo}" alt="">
+                                    <img src="${safeLogoUrl(m.awayLogo)}" alt="">
                                 </div>
-                                <span class="activity-score-badge">${m.score}${m.ot ? '<small style="font-size:10px; color:var(--accent-amber);">p</small>' : ''}</span>
+                                <span class="activity-score-badge">${escapeHtmlClient(m.score)}${m.ot ? '<small style="font-size:10px; color:var(--accent-amber);">p</small>' : ''}</span>
                             </div>
                             <div class="activity-match-bottom">
                                 ${tipBadgeHtml}
@@ -349,8 +360,8 @@ window.openRecentActivityModal = function() {
 
                     <div class="activity-banner">
                         <div class="activity-banner-stats">
-                            <span class="activity-banner-title">Bilance z posledních ${totalPossible} zápasů</span>
-                            <span class="activity-banner-score">+${totalEarned} bodů</span>
+                            <span class="activity-banner-title">Bilance z posledních ${safeTotalPossible} zápasů</span>
+                            <span class="activity-banner-score">+${safeTotalEarned} bodů</span>
                         </div>
                         <div style="text-align: right;">
                             <span style="font-size: 20px; font-weight: 800; color: ${pct >= 50 ? 'var(--accent-green, #22c55e)' : '#f87171'}; font-family: 'JetBrains Mono', monospace;">${pct}%</span>
@@ -414,19 +425,19 @@ window.openMatchDetailModal = function(matchId, opts) {
             const badges = [];
             if (m.season) badges.push(`Sezóna ${m.season}`);
             if (m.liga) badges.push(m.liga);
-            if (m.isPlayoff) badges.push(`Playoff · BO${m.bo}`);
+            if (m.isPlayoff) badges.push(`Playoff · BO${Number(m.bo) || 1}`);
             else badges.push('Základní část');
             if (m.postponed) badges.push('Odloženo');
             if (m.locked) badges.push('Uzavřeno');
             if (m.result) badges.push('Výsledek');
 
-            const dateStr = m.datetime ? m.datetime.replace('T', ' ') : '';
+            const dateStr = m.datetime ? escapeHtmlClient(String(m.datetime).replace('T', ' ')) : '';
 
             let resultHtml = '';
             if (m.result) {
                 resultHtml = `
                     <div style="text-align: center; margin: 10px 0 14px;">
-                        <span style="font-size: 26px; font-weight: 800; color: #fff; font-family: 'JetBrains Mono', monospace;">${m.result.scoreHome}:${m.result.scoreAway}${m.result.ot ? '<small style="font-size:14px; color:var(--accent-amber);">p</small>' : ''}</span>
+                        <span style="font-size: 26px; font-weight: 800; color: #fff; font-family: 'JetBrains Mono', monospace;">${Number(m.result.scoreHome) || 0}:${Number(m.result.scoreAway) || 0}${m.result.ot ? '<small style="font-size:14px; color:var(--accent-amber);">p</small>' : ''}</span>
                     </div>`;
             }
 
@@ -444,20 +455,20 @@ window.openMatchDetailModal = function(matchId, opts) {
                     <div class="modal-section-title">Průběh série</div>
                     <div style="margin-bottom: 14px;">
                         ${m.playedMatches.map((pm, idx) => {
-                            const displayHome = pm.sideSwap ? m.awayName : m.homeName;
-                            const displayAway = pm.sideSwap ? m.homeName : m.awayName;
-                            const displayScoreH = pm.sideSwap ? pm.scoreAway : pm.scoreHome;
-                            const displayScoreA = pm.sideSwap ? pm.scoreHome : pm.scoreAway;
-                            const homeWon = (pm.scoreHome > pm.scoreAway && !pm.sideSwap) || (pm.scoreAway > pm.scoreHome && pm.sideSwap);
-                            const awayWon = (pm.scoreAway > pm.scoreHome && !pm.sideSwap) || (pm.scoreHome > pm.scoreAway && pm.sideSwap);
-                            return `
+                    const displayHome = pm.sideSwap ? m.awayName : m.homeName;
+                    const displayAway = pm.sideSwap ? m.homeName : m.awayName;
+                    const displayScoreH = Number(pm.sideSwap ? pm.scoreAway : pm.scoreHome) || 0;
+                    const displayScoreA = Number(pm.sideSwap ? pm.scoreHome : pm.scoreAway) || 0;
+                    const homeWon = (pm.scoreHome > pm.scoreAway && !pm.sideSwap) || (pm.scoreAway > pm.scoreHome && pm.sideSwap);
+                    const awayWon = (pm.scoreAway > pm.scoreHome && !pm.sideSwap) || (pm.scoreHome > pm.scoreAway && pm.sideSwap);
+                    return `
                             <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; background: rgba(255,255,255,0.03); border-radius: 6px; margin-bottom: 4px; font-size: 12px;">
                                 <span style="color: var(--text-dim);">${idx + 1}.</span>
                                 <span style="flex: 1; text-align: center; color: ${homeWon ? '#fff' : 'var(--text-dim)'}; font-weight: ${homeWon ? '700' : '400'};">${escapeHtmlClient(displayHome)}</span>
                                 <span style="font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #fff; margin: 0 10px;">${displayScoreH}:${displayScoreA}${pm.ot ? 'p' : ''}</span>
                                 <span style="flex: 1; text-align: center; color: ${awayWon ? '#fff' : 'var(--text-dim)'}; font-weight: ${awayWon ? '700' : '400'};">${escapeHtmlClient(displayAway)}</span>
                             </div>`;
-                        }).join('')}
+                }).join('')}
                     </div>`;
             }
 
@@ -465,52 +476,52 @@ window.openMatchDetailModal = function(matchId, opts) {
                 if (!h2hData || !h2hData.matches || h2hData.matches.length === 0) return '';
                 const st = h2hData.stats || {};
                 return `
-                    <div class="modal-section-title">${title}</div>
+                    <div class="modal-section-title">${escapeHtmlClient(title)}</div>
                     <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-bottom: 12px;">
-                        <span style="background: rgba(255,255,255,0.06); border-radius: 8px; padding: 4px 10px; font-size: 11px; color: var(--text-muted);">Celkem: <strong style="color:#fff;">${st.total || 0}</strong></span>
-                        <span style="background: rgba(255,255,255,0.06); border-radius: 8px; padding: 4px 10px; font-size: 11px; color: var(--text-muted);">${escapeHtmlClient(m.homeName)}: <strong style="color:#fff;">${st.homeWins || 0}</strong> výher</span>
-                        <span style="background: rgba(255,255,255,0.06); border-radius: 8px; padding: 4px 10px; font-size: 11px; color: var(--text-muted);">${escapeHtmlClient(m.awayName)}: <strong style="color:#fff;">${st.awayWins || 0}</strong> výher</span>
-                        ${st.draws ? `<span style="background: rgba(255,255,255,0.06); border-radius: 8px; padding: 4px 10px; font-size: 11px; color: var(--text-muted);">Remízy: <strong style="color:#fff;">${st.draws}</strong></span>` : ''}
-                        <span style="background: rgba(255,255,255,0.06); border-radius: 8px; padding: 4px 10px; font-size: 11px; color: var(--text-muted);">Ø gólů: <strong style="color:#fff;">${st.avgGoals || '0.00'}</strong></span>
+                        <span style="background: rgba(255,255,255,0.06); border-radius: 8px; padding: 4px 10px; font-size: 11px; color: var(--text-muted);">Celkem: <strong style="color:#fff;">${Number(st.total) || 0}</strong></span>
+                        <span style="background: rgba(255,255,255,0.06); border-radius: 8px; padding: 4px 10px; font-size: 11px; color: var(--text-muted);">${escapeHtmlClient(m.homeName)}: <strong style="color:#fff;">${Number(st.homeWins) || 0}</strong> výher</span>
+                        <span style="background: rgba(255,255,255,0.06); border-radius: 8px; padding: 4px 10px; font-size: 11px; color: var(--text-muted);">${escapeHtmlClient(m.awayName)}: <strong style="color:#fff;">${Number(st.awayWins) || 0}</strong> výher</span>
+                        ${st.draws ? `<span style="background: rgba(255,255,255,0.06); border-radius: 8px; padding: 4px 10px; font-size: 11px; color: var(--text-muted);">Remízy: <strong style="color:#fff;">${Number(st.draws) || 0}</strong></span>` : ''}
+                        <span style="background: rgba(255,255,255,0.06); border-radius: 8px; padding: 4px 10px; font-size: 11px; color: var(--text-muted);">Ø gólů: <strong style="color:#fff;">${escapeHtmlClient(st.avgGoals || '0.00')}</strong></span>
                     </div>
                     <div style="margin-bottom: 10px;">
                         ${h2hData.matches.map(h => {
-                            const homeWon = h.homeWon === true;
-                            const awayWon = h.awayWon === true;
-                            const hasSeries = h.isPlayoff && h.playedMatches && h.playedMatches.length > 0;
-                            const seriesId = 'h2h-series-' + h.id;
-                            let seriesRows = '';
-                            if (hasSeries) {
-                                seriesRows = h.playedMatches.map((pm, idx) => {
-                                    const dHome = pm.sideSwap ? h.awayName : h.homeName;
-                                    const dAway = pm.sideSwap ? h.homeName : h.awayName;
-                                    const dSH = pm.sideSwap ? pm.scoreAway : pm.scoreHome;
-                                    const dSA = pm.sideSwap ? pm.scoreHome : pm.scoreAway;
-                                    const gHomeWon = (pm.scoreHome > pm.scoreAway && !pm.sideSwap) || (pm.scoreAway > pm.scoreHome && pm.sideSwap);
-                                    const gAwayWon = (pm.scoreAway > pm.scoreHome && !pm.sideSwap) || (pm.scoreHome > pm.scoreAway && pm.sideSwap);
-                                    return `
+                    const homeWon = h.homeWon === true;
+                    const awayWon = h.awayWon === true;
+                    const hasSeries = h.isPlayoff && h.playedMatches && h.playedMatches.length > 0;
+                    const safeSeriesId = escapeHtmlClient('h2h-series-' + String(h.id || '').replace(/[^a-zA-Z0-9_-]/g, ''));
+                    let seriesRows = '';
+                    if (hasSeries) {
+                        seriesRows = h.playedMatches.map((pm, idx) => {
+                            const dHome = pm.sideSwap ? h.awayName : h.homeName;
+                            const dAway = pm.sideSwap ? h.homeName : h.awayName;
+                            const dSH = Number(pm.sideSwap ? pm.scoreAway : pm.scoreHome) || 0;
+                            const dSA = Number(pm.sideSwap ? pm.scoreHome : pm.scoreAway) || 0;
+                            const gHomeWon = (pm.scoreHome > pm.scoreAway && !pm.sideSwap) || (pm.scoreAway > pm.scoreHome && pm.sideSwap);
+                            const gAwayWon = (pm.scoreAway > pm.scoreHome && !pm.sideSwap) || (pm.scoreHome > pm.scoreAway && pm.sideSwap);
+                            return `
                                     <div style="display: flex; align-items: center; gap: 6px; padding: 3px 6px; font-size: 11px;">
                                         <span style="color: var(--text-dim); width: 14px; flex-shrink: 0;">${idx + 1}.</span>
                                         <span style="flex: 1; text-align: right; ${gHomeWon ? 'color: #fff; font-weight: 700;' : 'color: var(--text-dim);'}">${escapeHtmlClient(dHome)}</span>
                                         <span style="font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #fff; margin: 0 4px;">${dSH}:${dSA}${pm.ot ? 'p' : ''}</span>
                                         <span style="flex: 1; ${gAwayWon ? 'color: #fff; font-weight: 700;' : 'color: var(--text-dim);'}">${escapeHtmlClient(dAway)}</span>
                                     </div>`;
-                                }).join('');
-                            }
-                            return `
+                        }).join('');
+                    }
+                    return `
                             <div>
                                 <div style="display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: rgba(255,255,255,0.03); border-radius: 6px; margin-bottom: 4px; font-size: 12px;">
-                                    <span style="color: var(--text-dim); min-width: 85px; font-size: 10px;">${h.date ? h.date.replace('T', ' ') : ''}<br><span style="font-size: 9px; opacity: 0.8;">${h.season || ''}${h.liga ? ' · ' + escapeHtmlClient(h.liga) : ''}${h.isPlayoff ? ' · Playoff BO' + (h.bo || 1) : ' · Zákl.'}</span></span>
-                                    <img src="${h.homeLogo}" alt="" style="width: 18px; height: 18px; object-fit: contain;">
+                                    <span style="color: var(--text-dim); min-width: 85px; font-size: 10px;">${h.date ? escapeHtmlClient(String(h.date).replace('T', ' ')) : ''}<br><span style="font-size: 9px; opacity: 0.8;">${escapeHtmlClient(h.season || '')}${h.liga ? ' · ' + escapeHtmlClient(h.liga) : ''}${h.isPlayoff ? ' · Playoff BO' + (Number(h.bo) || 1) : ' · Zákl.'}</span></span>
+                                    <img src="${safeLogoUrl(h.homeLogo)}" alt="" style="width: 18px; height: 18px; object-fit: contain;">
                                     <span style="flex: 1; text-align: right; ${homeWon ? 'color: #fff; font-weight: 700;' : 'color: var(--text-dim);'}">${escapeHtmlClient(h.homeName)}</span>
-                                    <span style="font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #fff; margin: 0 6px;">${h.score}</span>
+                                    <span style="font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #fff; margin: 0 6px;">${escapeHtmlClient(h.score)}</span>
                                     <span style="flex: 1; ${awayWon ? 'color: #fff; font-weight: 700;' : 'color: var(--text-dim);'}">${escapeHtmlClient(h.awayName)}</span>
-                                    <img src="${h.awayLogo}" alt="" style="width: 18px; height: 18px; object-fit: contain;">
-                                    ${hasSeries ? `<button type="button" class="h2h-series-toggle" onclick="toggleH2hSeries('${seriesId}', this)" style="border: none; background: rgba(255,255,255,0.08); color: var(--text-muted); border-radius: 6px; width: 20px; height: 20px; font-size: 10px; cursor: pointer; flex-shrink: 0;" title="Rozpad série">▸</button>` : ''}
+                                    <img src="${safeLogoUrl(h.awayLogo)}" alt="" style="width: 18px; height: 18px; object-fit: contain;">
+                                    ${hasSeries ? `<button type="button" class="h2h-series-toggle" onclick="toggleH2hSeries('${safeSeriesId}', this)" style="border: none; background: rgba(255,255,255,0.08); color: var(--text-muted); border-radius: 6px; width: 20px; height: 20px; font-size: 10px; cursor: pointer; flex-shrink: 0;" title="Rozpad série">▸</button>` : ''}
                                 </div>
-                                ${hasSeries ? `<div id="${seriesId}" style="display: none; padding: 4px 10px 8px 34px; background: rgba(255,255,255,0.02); border-radius: 0 0 6px 6px; margin-bottom: 4px;">${seriesRows}</div>` : ''}
+                                ${hasSeries ? `<div id="${safeSeriesId}" style="display: none; padding: 4px 10px 8px 34px; background: rgba(255,255,255,0.02); border-radius: 0 0 6px 6px; margin-bottom: 4px;">${seriesRows}</div>` : ''}
                             </div>`;
-                        }).join('')}
+                }).join('')}
                     </div>`;
             };
 
@@ -523,16 +534,16 @@ window.openMatchDetailModal = function(matchId, opts) {
 
                     <div style="text-align: center; margin-bottom: 14px;">
                         <div style="display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 8px;">
-                            <img src="${m.homeLogo}" alt="" style="width: 44px; height: 44px; object-fit: contain;">
+                            <img src="${safeLogoUrl(m.homeLogo)}" alt="" style="width: 44px; height: 44px; object-fit: contain;">
                             <span style="font-size: 11px; color: var(--text-dim); font-weight: 600;">VS</span>
-                            <img src="${m.awayLogo}" alt="" style="width: 44px; height: 44px; object-fit: contain;">
+                            <img src="${safeLogoUrl(m.awayLogo)}" alt="" style="width: 44px; height: 44px; object-fit: contain;">
                         </div>
                         <h3 style="margin: 0 0 4px 0; font-size: 17px; font-weight: 800; color: #fff;">
                             ${escapeHtmlClient(m.homeName)} <span style="color: var(--text-dim); font-weight: 400; font-size: 13px;">vs</span> ${escapeHtmlClient(m.awayName)}
                         </h3>
                         <div style="font-size: 12px; color: var(--text-muted);">
                             ${dateStr}
-                            ${badges.length ? ' · ' + badges.map(b => `<span style="display:inline-block; background: rgba(255,255,255,0.08); border-radius: 10px; padding: 1px 8px; margin-left: 4px; font-size: 10px; font-weight: 700;">${b}</span>`).join('') : ''}
+                            ${badges.length ? ' · ' + badges.map(b => `<span style="display:inline-block; background: rgba(255,255,255,0.08); border-radius: 10px; padding: 1px 8px; margin-left: 4px; font-size: 10px; font-weight: 700;">${escapeHtmlClient(b)}</span>`).join('') : ''}
                         </div>
                     </div>
 

@@ -2,6 +2,15 @@
 <module type="WEB_MODULE" version="4">
   <component name="NewModuleRootManager">
     <content url="file://$MODULE_DIR$">
+      <excludeFolder url="file://$MODULE_DIR$/.agents" />
+      <excludeFolder url="file://$MODULE_DIR$/.aider.tags.cache.v4" />
+      <excludeFolder url="file://$MODULE_DIR$/.gemini" />
+      <excludeFolder url="file://$MODULE_DIR$/.idea/dataSources" />
+      <excludeFolder url="file://$MODULE_DIR$/backups" />
+      <excludeFolder url="file://$MODULE_DIR$/data" />
+      <excludeFolder url="file://$MODULE_DIR$/docs" />
+      <excludeFolder url="file://$MODULE_DIR$/public/images/exports" />
+      <excludeFolder url="file://$MODULE_DIR$/public/images/notifications" />
       <excludeFolder url="file://$MODULE_DIR$/sessions" />
     </content>
     <orderEntry type="inheritedJdk" />

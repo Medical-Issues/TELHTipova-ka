@@ -8,3 +8,7 @@ node_modules/
 .devin
 .aider*
 /docs
+.agents/
+.gemini/
+/temp/
+.idea/

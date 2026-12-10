@@ -15,6 +15,8 @@ const authRoutes = require('./routes/auth');
 const healthRoutes = require('./routes/health');
 const { router: securityRoutes } = require('./routes/security');
 const versionRoutes = require('./routes/version');
+const helmet = require('helmet');
+const mongoSanitize = require('express-mongo-sanitize');
 const { Users } = require('./utils/mongoDataAccess');
 const { checkAllTableTipsLockers, renderErrorHtml } = require('./utils/fileUtils');
 
@@ -240,6 +242,16 @@ app.use(session({
 // Body parser middleware
 app.use(bodyParser.urlencoded({ extended: true, limit: '50mb' }));
 app.use(bodyParser.json({ limit: '50mb' }));
+app.use(helmet({
+    contentSecurityPolicy: false, // Ponecháno vypnuté, aby neblokovalo inline skripty a CDN v EJS šablonách
+}));
+// Ochrana proti NoSQL injection kompatibilní s Express 5
+app.use((req, res, next) => {
+    if (req.body) mongoSanitize.sanitize(req.body);
+    if (req.params) mongoSanitize.sanitize(req.params);
+    if (req.query) mongoSanitize.sanitize(req.query);
+    next();
+});
 
 // Dynamický PWA manifest - zkratku na /admin dostanou jen přihlášení admini
 app.get('/manifest.json', (req, res) => {

@@ -881,10 +881,30 @@ router.post("/tip", requireLogin, async (req, res) => {
     if (!Number.isSafeInteger(matchId)) {
         return res.status(400).send("Neplatný zápas.");
     }
+
+    const allowedWinners = ['home', 'away'];
+    if (!allowedWinners.includes(req.body.winner)) {
+        return res.status(400).send("Neplatná volba vítěze.");
+    }
     const winner = req.body.winner;
-    const loserWins = parseInt(req.body.loserWins);
-    const scoreHome = req.body.scoreHome ? parseInt(req.body.scoreHome) : null;
-    const scoreAway = req.body.scoreAway ? parseInt(req.body.scoreAway) : null;
+
+    const parseOptionalInt = (val) => {
+        if (val === undefined || val === null || String(val).trim() === '') return null;
+        const parsed = Number.parseInt(val, 10);
+        return Number.isSafeInteger(parsed) ? parsed : Number.NaN;
+    };
+
+    const loserWins = parseOptionalInt(req.body.loserWins);
+    const scoreHome = parseOptionalInt(req.body.scoreHome);
+    const scoreAway = parseOptionalInt(req.body.scoreAway);
+
+    if (
+        (loserWins !== null && (Number.isNaN(loserWins) || loserWins < 0 || loserWins > 3)) ||
+        (scoreHome !== null && (Number.isNaN(scoreHome) || scoreHome < 0 || scoreHome > 50)) ||
+        (scoreAway !== null && (Number.isNaN(scoreAway) || scoreAway < 0 || scoreAway > 50))
+    ) {
+        return res.status(400).send("Neplatná hodnota skóre nebo počtu výher poraženého.");
+    }
 
     let matches;
     try {
@@ -935,7 +955,7 @@ router.post("/tip", requireLogin, async (req, res) => {
     const existing = user.tips[season][league].find(t => Number(t.matchId) === matchId);
 
     if (existing) {
-        if (typeof winner !== 'undefined') existing.winner = winner;
+        existing.winner = winner;
 
         if (match.bo === 1) {
             if (scoreHome !== null && scoreAway !== null) {
@@ -944,19 +964,18 @@ router.post("/tip", requireLogin, async (req, res) => {
             }
             delete existing.loserWins;
         } else {
-            if (!isNaN(loserWins)) existing.loserWins = loserWins;
+            if (loserWins !== null) existing.loserWins = loserWins;
             delete existing.scoreHome;
             delete existing.scoreAway;
         }
     } else {
-        const newTip = {matchId};
-        if (typeof winner !== 'undefined') newTip.winner = winner;
+        const newTip = { matchId, winner };
 
         if (match.bo === 1) {
-            newTip.scoreHome = scoreHome ?? null;
-            newTip.scoreAway = scoreAway ?? null;
+            newTip.scoreHome = scoreHome;
+            newTip.scoreAway = scoreAway;
         } else {
-            newTip.loserWins = isNaN(loserWins) ? 0 : loserWins;
+            newTip.loserWins = loserWins ?? 0;
         }
 
         user.tips[season][league].push(newTip);
