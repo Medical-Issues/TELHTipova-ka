@@ -437,13 +437,19 @@ async function createVersusImageForExport(homeTeam, awayTeam, customSettings = {
 // --- FUNKCE PRO VYTVOŘENÍ OBRÁZKU VÍTĚZE LIGY ---
 async function createLeagueWinnerImage(winnerTeam, liga, branding = {}) {
     if (!winnerTeam) return null;
-    
-    const outDir = path.join(__dirname, '../public/images/notifications');
+
+    const safeLiga = String(liga || 'liga').replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!safeLiga) return null;
+
+    const outDir = path.resolve(__dirname, '../public/images/notifications');
     if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
     const timestamp = Date.now();
-    const outPath = path.join(outDir, `winner-${liga}-${timestamp}.png`);
-    const publicUrl = `/images/notifications/winner-${liga}-${timestamp}.png`;
+    const outPath = path.resolve(outDir, `winner-${safeLiga}-${timestamp}.png`);
+    if (!outPath.startsWith(outDir + path.sep)) {
+        throw new Error('Neplatná cesta pro uložení obrázku');
+    }
+    const publicUrl = `/images/notifications/winner-${safeLiga}-${timestamp}.png`;
 
     const width = brand.IMAGE_WIDTH; const height = brand.IMAGE_HEIGHT;
     const canvas = createCanvas(width, height);
@@ -464,12 +470,12 @@ async function createLeagueWinnerImage(winnerTeam, liga, branding = {}) {
         console.error('[createLeagueWinnerImage] ERROR při vytváření bufferu:', err);
         return null;
     }
-    
+
     if (!buffer) {
         console.error('[createLeagueWinnerImage] ERROR: canvas.toBuffer vrátil undefined!');
         return null;
     }
-    
+
     try {
         fs.writeFileSync(outPath, buffer);
         return publicUrl;
