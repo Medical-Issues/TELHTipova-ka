@@ -11,17 +11,20 @@ function buildValidatedUrl(baseUrl) {
     if (!['http:', 'https:'].includes(parsed.protocol)) {
         throw new Error('Invalid protocol');
     }
-    const allowedSuffixes = [
+    const allowedDomains = [
         'livesport.cz',
+        'www.livesport.cz',
+        'd.livesport.cz',
         'hokej.cz',
+        'www.hokej.cz',
         'flashscore.com',
-        'flashscore.ninja',
+        'www.flashscore.com',
+        'd.flashscore.com',
+        '1.flashscore.ninja',
         'isport.blesk.cz'
     ];
-    const hostname = parsed.hostname.toLowerCase();
-    const isAllowed = allowedSuffixes.some(domain => hostname === domain || hostname.endsWith('.' + domain));
-    if (!isAllowed) {
-        throw new Error(`Invalid host: ${hostname}`);
+    if (!allowedDomains.includes(parsed.hostname.toLowerCase())) {
+        throw new Error(`Invalid host: ${parsed.hostname}`);
     }
     return parsed.href;
 }

@@ -1,6 +1,21 @@
 console.log("[SW] Service Worker Loaded...");
 const SW_VERSION = '1.4.0';
 
+function buildValidatedUrl(baseUrl) {
+    if (baseUrl.includes('/../') || /\/%2e%2e\//i.test(baseUrl)) {
+        throw new Error('Invalid path');
+    }
+    const url = new URL(baseUrl);
+    const allowedDomains = [self.location.hostname];
+    if (!allowedDomains.includes(url.hostname)) {
+        throw new Error('Invalid host');
+    }
+    if (!['http:', 'https:'].includes(url.protocol)) {
+        throw new Error('Invalid protocol');
+    }
+    return url.href;
+}
+
 // Force update - okamžitá aktivace nové verze
 self.addEventListener('install', () => {
     console.log('[SW] Installing version:', SW_VERSION);
@@ -174,8 +189,14 @@ self.addEventListener('fetch', event => {
         if (requestUrl.origin !== self.location.origin) {
             return;
         }
+        let safeUrl;
+        try {
+            safeUrl = buildValidatedUrl(requestUrl.href);
+        } catch {
+            return;
+        }
         event.respondWith(
-            fetch(requestUrl.href).catch(() => {
+            fetch(safeUrl).catch(() => {
                 return new Response(`
                     <!DOCTYPE html>
                     <html lang="cs">
