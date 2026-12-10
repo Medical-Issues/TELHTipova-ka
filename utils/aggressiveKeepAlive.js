@@ -1,5 +1,20 @@
 const axios = require('axios');
-
+function validateKeepAliveEndpoint(endpoint) {
+    const parsed = new URL(endpoint);
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+        throw new Error('Invalid protocol');
+    }
+    const allowedHosts = ['localhost', '127.0.0.1', 'httpbin.org', 'api.github.com'];
+    for (const envUrl of [process.env.WAKE_ENDPOINT, process.env.WARM_ENDPOINT, process.env.SERVER_ORIGIN]) {
+        if (envUrl) {
+            try { allowedHosts.push(new URL(envUrl).hostname); } catch {}
+        }
+    }
+    if (!allowedHosts.includes(parsed.hostname)) {
+        throw new Error(`Invalid keep-alive host: ${parsed.hostname}`);
+    }
+    return parsed.href;
+}
 // AGRESIVNÍ KEEP-ALIVE KONFIGURACE
 const AGGRESSIVE_KEEPALIVE = {
     // Hlavní wake endpointy
@@ -55,9 +70,10 @@ const keepAliveStats = {
 async function aggressivePing(endpoint, timeout, category = 'primary') {
     const startTime = Date.now();
     const endpointKey = endpoint.replace(/[^a-zA-Z0-9]/g, '_');
+    const safeUrl = validateKeepAliveEndpoint(endpoint);
     
     try {
-        const response = await axios.get(endpoint, {
+        const response = await axios.get(safeUrl, {
             timeout: timeout,
             headers: {
                 'User-Agent': `Aggressive-KeepAlive-${category}`,
@@ -313,83 +329,8 @@ async function aggressiveKeepAlive() {
     return allResults;
 }
 
-// Nucené probuzení serveru
-async function forceAwakeServer() {
-    console.log('🔄 FORCING SERVER AWAKE...');
-    
-    try {
-        // 1. Zkusit několikrát rychle za sebou
-        for (let i = 0; i < 5; i++) {
-            await aggressivePing('http://localhost:3000/wake', 5000, 'force');
-            await new Promise(resolve => setTimeout(resolve, 1000)); // 1 sekunda pauza
-        }
-        
-        // 2. CPU aktivita
-        for (let i = 0; i < 3; i++) {
-            generateCPUActivity();
-            await new Promise(resolve => setTimeout(resolve, 500));
-        }
-        
-        console.log('✅ Server force awake completed');
-        
-    } catch (error) {
-        console.error('❌ Force awake failed:', error.message);
-    }
-}
-
-// Start agresivního keep-alive
-function startAggressiveKeepAlive() {
-    console.log('🔥🔥🔥 STARTING AGGRESSIVE KEEP-ALIVE SYSTEM 🔥🔥🔥');
-    console.log('⚡ Ultra-fast mode activated - server will NOT sleep!');
-    console.log(`🎯 Primary endpoints: ${AGGRESSIVE_KEEPALIVE.primaryEndpoints.length}`);
-    console.log(`🔄 Fallback endpoints: ${AGGRESSIVE_KEEPALIVE.fallbackEndpoints.length}`);
-    console.log(`🌐 External endpoints: ${AGGRESSIVE_KEEPALIVE.externalEndpoints.length}`);
-    
-    // Okamžitý start
-    aggressiveKeepAlive();
-    
-    // Ultra agresivní interval - každých 30 sekund
-    setInterval(aggressiveKeepAlive, AGGRESSIVE_KEEPALIVE.intervals.ultraFast);
-    
-    // Force awake každých 2 minuty
-    setInterval(forceAwakeServer, 120000);
-    
-    // CPU aktivita každých 10 sekund
-    setInterval(() => {
-        generateCPUActivity();
-    }, 10000);
-    
-    // Memory aktivita každých 30 sekund
-    setInterval(() => {
-        generateMemoryActivity();
-    }, 30000);
-    
-    console.log('🚀 Aggressive keep-alive system fully activated!');
-}
-
-// Statistiky endpoint
-async function getAggressiveKeepAliveStats(req, res) {
-    try {
-        res.json({
-            status: 'OK',
-            timestamp: new Date().toISOString(),
-            keepAlive: keepAliveStats,
-            config: AGGRESSIVE_KEEPALIVE,
-            uptime: process.uptime()
-        });
-    } catch (error) {
-        res.status(500).json({
-            status: 'ERROR',
-            error: error.message,
-            timestamp: new Date().toISOString()
-        });
-    }
-}
 
 module.exports = {
     aggressiveKeepAlive,
-    startAggressiveKeepAlive,
-    forceAwakeServer,
-    getAggressiveKeepAliveStats,
     keepAliveStats
 };

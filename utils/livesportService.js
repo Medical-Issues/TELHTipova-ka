@@ -3,7 +3,28 @@
  * Stahuje data o zápasech z livesport.cz API
  */
 const axios = require('axios');
-
+function buildValidatedUrl(baseUrl) {
+    if (typeof baseUrl !== 'string' || baseUrl.includes('/../') || /\/%2e%2e\//i.test(baseUrl)) {
+        throw new Error('Invalid path');
+    }
+    const parsed = new URL(baseUrl);
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+        throw new Error('Invalid protocol');
+    }
+    const allowedSuffixes = [
+        'livesport.cz',
+        'hokej.cz',
+        'flashscore.com',
+        'flashscore.ninja',
+        'isport.blesk.cz'
+    ];
+    const hostname = parsed.hostname.toLowerCase();
+    const isAllowed = allowedSuffixes.some(domain => hostname === domain || hostname.endsWith('.' + domain));
+    if (!isAllowed) {
+        throw new Error(`Invalid host: ${hostname}`);
+    }
+    return parsed.href;
+}
 // Pokusíme se načíst puppeteer-core a chromium pro hosting
 let puppeteer;
 let chromium;
@@ -784,7 +805,7 @@ async function fetchStandingsFromFeed(tournamentId, stageId, dbTeams, liga, refe
     const feedUrl = `https://1.flashscore.ninja/1/x/feed/to_${tournamentId}_${stageId}_1`;
 
     try {
-        const response = await axios.get(feedUrl, {
+        const response = await axios.get(buildValidatedUrl(feedUrl), {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                 'Accept': '*/*',
@@ -836,7 +857,7 @@ async function fetchStandingsFromLivesport(options) {
     try {
         // 1. Pokud URL je hokej.cz, použijeme specifickou extrakci
         if (url.includes('hokej.cz')) {
-            const response = await axios.get(url, {
+            const response = await axios.get(buildValidatedUrl(feedUrl), {
                 headers: {
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
@@ -859,7 +880,7 @@ async function fetchStandingsFromLivesport(options) {
 
         // 2. Pokud URL není Livesport ani hokej.cz, zkusíme přímou extrakci (isport.blesk.cz mají statické tabulky)
         if (!url.includes('livesport.cz') && !url.includes('flashscore.com')) {
-            const response = await axios.get(url, {
+            const response = await axios.get(buildValidatedUrl(feedUrl), {
                 headers: {
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
@@ -884,7 +905,7 @@ async function fetchStandingsFromLivesport(options) {
         const standingsUrl = url.replace(/\/$/, '') + '/tabulka/';
         
         try {
-            const standingsResponse = await axios.get(standingsUrl, {
+            const standingsResponse = await axios.get(buildValidatedUrl(standingsUrl), {
                 headers: {
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
@@ -923,7 +944,7 @@ async function fetchStandingsFromLivesport(options) {
         }
 
         // 2. Nejprve zkusíme HTML - pro starší stránky
-        const response = await axios.get(url, {
+        const response = await axios.get(buildValidatedUrl(feedUrl), {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
                 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
@@ -962,7 +983,7 @@ async function fetchStandingsFromLivesport(options) {
 
             for (const apiUrl of apiUrls) {
                 try {
-                    const apiResponse = await axios.get(apiUrl, {
+                    const apiResponse = await axios.get(buildValidatedUrl(apiUrl), {
                         headers: {
                             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                             'Accept': 'application/json',
@@ -1160,7 +1181,7 @@ async function fetchMatchesFromLivesport(options) {
         const seasonToUse = getSeasonFromUrl(url) || season;
 
         // 3. Stažení stránky
-        const response = await axios.get(url, {
+        const response = await axios.get(buildValidatedUrl(feedUrl), {
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
                 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
@@ -1250,7 +1271,7 @@ async function fetchMatchesFromLivesport(options) {
             
             for (const apiUrl of apiUrls) {
                 try {
-                    const apiResponse = await axios.get(apiUrl, {
+                    const apiResponse = await axios.get(buildValidatedUrl(apiUrl), {
                         headers: {
                             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                             'Accept': 'application/json, text/html',

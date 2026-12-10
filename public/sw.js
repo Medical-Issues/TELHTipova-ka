@@ -170,8 +170,12 @@ self.addEventListener('notificationclick', e => {
 // 3. OFFLINE FALLBACK (jen při navigaci na stránku bez internetu)
 self.addEventListener('fetch', event => {
     if (event.request.mode === 'navigate') {
+        const requestUrl = new URL(event.request.url);
+        if (requestUrl.origin !== self.location.origin) {
+            return;
+        }
         event.respondWith(
-            fetch(event.request).catch(() => {
+            fetch(requestUrl.href).catch(() => {
                 return new Response(`
                     <!DOCTYPE html>
                     <html lang="cs">
