@@ -186,17 +186,17 @@ self.addEventListener('notificationclick', e => {
 self.addEventListener('fetch', event => {
     if (event.request.mode === 'navigate') {
         const requestUrl = new URL(event.request.url);
-        if (requestUrl.origin !== self.location.origin) {
-            return;
-        }
-        let safeUrl;
-        try {
-            safeUrl = buildValidatedUrl(requestUrl.href);
-        } catch {
+        if (
+            requestUrl.origin !== self.location.origin ||
+            requestUrl.hostname !== self.location.hostname ||
+            !['http:', 'https:'].includes(requestUrl.protocol) ||
+            requestUrl.pathname.includes('/../') ||
+            /\/%2e%2e\//i.test(requestUrl.pathname)
+        ) {
             return;
         }
         event.respondWith(
-            fetch(safeUrl).catch(() => {
+            fetch(requestUrl.href).catch(() => {
                 return new Response(`
                     <!DOCTYPE html>
                     <html lang="cs">

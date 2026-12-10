@@ -809,7 +809,9 @@ async function fetchStandingsFromFeed(tournamentId, stageId, dbTeams, liga, refe
         console.log('⚠️ Neplatné ID turnaje nebo fáze, feed request přeskočen');
         return [];
     }
-    const feedUrl = `https://1.flashscore.ninja/1/x/feed/to_${tournamentId}_${stageId}_1`;
+    const safeTid = encodeURIComponent(String(tournamentId));
+    const safeSid = encodeURIComponent(String(stageId));
+    const feedUrl = `https://1.flashscore.ninja/1/x/feed/to_${safeTid}_${safeSid}_1`;
 
     try {
         const response = await axios.get(buildValidatedUrl(feedUrl), {
@@ -910,41 +912,45 @@ async function fetchStandingsFromLivesport(options) {
 
         // 2. Zkusíme URL /tabulka/ - Livesport má samostatnou stránku pro tabulky
         const standingsUrl = url.replace(/\/$/, '') + '/tabulka/';
-        
-        try {
-            const standingsResponse = await axios.get(buildValidatedUrl(standingsUrl), {
-                headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-                    'Accept-Language': 'cs,en;q=0.9'
-                },
-                timeout: 30000
-            });
 
-            const standingsHtml = standingsResponse.data;
-            
-            // Zkusíme feed API z tabulka stránky - to je klíčové!
-            const { tournamentId: feedTid, stageId: feedSid, feedSign } = extractTournamentIds(standingsHtml);
-            if (feedTid && feedSid) {
-                console.log(`🔍 Feed IDs z tabulka: tournament=${feedTid}, stage=${feedSid}`);
-                const feedStandings = await fetchStandingsFromFeed(feedTid, feedSid, dbTeams, liga, standingsUrl, feedSign);
-                if (feedStandings.length > 0) {
+        try {
+            const parsedStandings = new URL(standingsUrl);
+            const allowedStandingsHosts = ['livesport.cz', 'www.livesport.cz', 'flashscore.com', 'www.flashscore.com'];
+            if (['http:', 'https:'].includes(parsedStandings.protocol) && allowedStandingsHosts.includes(parsedStandings.hostname.toLowerCase()) && !parsedStandings.pathname.includes('/../')) {
+                const standingsResponse = await axios.get(parsedStandings.href, {
+                    headers: {
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+                        'Accept-Language': 'cs,en;q=0.9'
+                    },
+                    timeout: 30000
+                });
+
+                const standingsHtml = standingsResponse.data;
+
+                // Zkusíme feed API z tabulka stránky - to je klíčové!
+                const { tournamentId: feedTid, stageId: feedSid, feedSign } = extractTournamentIds(standingsHtml);
+                if (feedTid && feedSid) {
+                    console.log(`🔍 Feed IDs z tabulka: tournament=${feedTid}, stage=${feedSid}`);
+                    const feedStandings = await fetchStandingsFromFeed(feedTid, feedSid, dbTeams, liga, standingsUrl, feedSign);
+                    if (feedStandings.length > 0) {
+                        return {
+                            success: true,
+                            standings: feedStandings,
+                            count: feedStandings.length
+                        };
+                    }
+                }
+
+                // Fallback na HTML extrakci z tabulka stránky
+                const standingsFromHtml = extractStandingsFromHtml(standingsHtml, dbTeams, liga);
+                if (standingsFromHtml.length > 0) {
                     return {
                         success: true,
-                        standings: feedStandings,
-                        count: feedStandings.length
+                        standings: standingsFromHtml,
+                        count: standingsFromHtml.length
                     };
                 }
-            }
-            
-            // Fallback na HTML extrakci z tabulka stránky
-            const standingsFromHtml = extractStandingsFromHtml(standingsHtml, dbTeams, liga);
-            if (standingsFromHtml.length > 0) {
-                return {
-                    success: true,
-                    standings: standingsFromHtml,
-                    count: standingsFromHtml.length
-                };
             }
         } catch (standingsErr) {
             console.log(`⚠️ /tabulka/ endpoint selhal: ${standingsErr.message}`);
@@ -1265,15 +1271,17 @@ async function fetchMatchesFromLivesport(options) {
         // Pokus 2: Přímé volání API - použijeme reálné ID z HTML nebo kategorii
         const apiId = realTournamentId || tournamentId;
         if (events.length === 0 && apiId && /^[A-Za-z0-9_-]+$/.test(String(apiId))) {
-            const seasonYear = seasonToUse ? `20${seasonToUse.split('/')[0]}-20${seasonToUse.split('/')[1]}` : '2025-2026';
-            
+            const rawSeasonYear = seasonToUse ? `20${seasonToUse.split('/')[0]}-20${seasonToUse.split('/')[1]}` : '2025-2026';
+            const seasonYear = /^\d{4}-\d{4}$/.test(rawSeasonYear) ? rawSeasonYear : '2025-2026';
+            const safeApiId = encodeURIComponent(String(apiId));
+
             const apiUrls = [
-                `https://www.livesport.cz/api/v1/tournament/${apiId}/fixtures`,
-                `https://www.livesport.cz/api/v1/tournament/${apiId}/events`,
-                `https://www.livesport.cz/api/v2/tournament/${apiId}/fixtures`,
-                `https://www.livesport.cz/zapasy/${seasonYear}/${apiId}/`,
-                `https://www.livesport.cz/zapasy/${seasonYear}/ms-${apiId}/`,
-                `https://www.livesport.cz/zapasy/${seasonYear}/mistrovstvi-sveta-${apiId}/`,
+                `https://www.livesport.cz/api/v1/tournament/${safeApiId}/fixtures`,
+                `https://www.livesport.cz/api/v1/tournament/${safeApiId}/events`,
+                `https://www.livesport.cz/api/v2/tournament/${safeApiId}/fixtures`,
+                `https://www.livesport.cz/zapasy/${seasonYear}/${safeApiId}/`,
+                `https://www.livesport.cz/zapasy/${seasonYear}/ms-${safeApiId}/`,
+                `https://www.livesport.cz/zapasy/${seasonYear}/mistrovstvi-sveta-${safeApiId}/`,
             ];
             
             for (const apiUrl of apiUrls) {
