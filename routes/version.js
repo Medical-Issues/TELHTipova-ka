@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { requireAdmin, logAdminAction } = require('../utils/fileUtils');
 const { connectToDatabase } = require('../config/database');
+const { esc } = require('../utils/html');
 
 // GET - Získat aktuální verzi a changelog
 router.get('/version', async (req, res) => {
@@ -186,7 +187,7 @@ router.get('/versions/manage', requireAdmin, async (req, res) => {
                     <form method="POST" action="/api/version-form">
                         <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
                         <label>Číslo verze:</label>
-                        <input type="text" name="version" value="${nextVersion}" required 
+                        <input type="text" name="version" value="${esc(nextVersion)}" required 
                                placeholder="např. 1.0.1">
                         
                         <label>Název aktualizace:</label>
@@ -204,12 +205,12 @@ router.get('/versions/manage', requireAdmin, async (req, res) => {
                 <h2>Historie verzí</h2>
                 ${versions.map(v => `
                     <div class="version-card">
-                        <div class="version-number">Verze ${v.version}</div>
-                        <div class="version-title" style="font-weight: bold; margin: 5px 0;">${v.title}</div>
+                        <div class="version-number">Verze ${esc(v.version)}</div>
+                        <div class="version-title" style="font-weight: bold; margin: 5px 0;">${esc(v.title)}</div>
                         <div class="version-date">${new Date(v.releasedAt).toLocaleString('cs-CZ')}</div>
                         <div style="margin-top: 10px;">
                             ${v.changelog.map(item => `
-                                <div class="changelog-item">• ${item}</div>
+                                <div class="changelog-item">• ${esc(item)}</div>
                             `).join('')}
                         </div>
                     </div>
@@ -251,7 +252,7 @@ router.post('/version-form', express.urlencoded({ extended: true }), requireAdmi
         if (existing) {
             return res.send(`
                 <h1>Chyba</h1>
-                <p>Verze ${version} již existuje.</p>
+                <p>Verze ${esc(version)} již existuje.</p>
                 <a href="/api/versions/manage">Zpět</a>
             `);
         }

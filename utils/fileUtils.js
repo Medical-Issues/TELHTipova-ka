@@ -1045,7 +1045,7 @@ async function prepareDashboardData(req, isHistory = false, isImageExporter = fa
     // 1. Zjištění sezóny (pokud jsme v historii nebo exportéru, bereme z URL, jinak globální)
     let selectedSeason = await getChosenSeason();
     if ((isHistory || isImageExporter) && req.query.season) {
-        selectedSeason = req.query.season;
+        selectedSeason = escapeHtml(req.query.season);
     }
     
     // 2. Načtení základních dat a filtrování podle aktuální sezóny
@@ -1084,9 +1084,9 @@ async function prepareDashboardData(req, isHistory = false, isImageExporter = fa
         defaultLeagueForSeason = settingsData?.defaultLeague?.[selectedSeason];
     } catch (e) {}
 
-    const selectedLiga = req.query.liga && uniqueLeagues.includes(req.query.liga)
+    const selectedLiga = escapeHtml(req.query.liga && uniqueLeagues.includes(req.query.liga)
         ? req.query.liga
-        : (defaultLeagueForSeason && uniqueLeagues.includes(defaultLeagueForSeason) ? defaultLeagueForSeason : (uniqueLeagues[0] || "Neurčeno"));
+        : (defaultLeagueForSeason && uniqueLeagues.includes(defaultLeagueForSeason) ? defaultLeagueForSeason : (uniqueLeagues[0] || "Neurčeno")));
 
     const teamsInSelectedLiga = teams.filter(t =>
     t.liga && (

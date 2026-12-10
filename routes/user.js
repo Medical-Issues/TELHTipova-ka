@@ -11,6 +11,7 @@ const {
 const { Users, Matches, TableTips, ChosenSeason, Players, Settings, Teams, Faq, TeamLinks} = require('../utils/mongoDataAccess');
 const { buildStatisticsBoard } = require('../utils/statisticsBoard');
 const { getStandingsCriteria, rankTeams } = require('../utils/standings');
+const escapeHtml = require('escape-html');
 
 function isTransferEnabledForSeason(transferLeagues, season, leagueName) {
     if (Array.isArray(transferLeagues)) {
@@ -805,7 +806,7 @@ router.post("/table-tip", requireLogin, express.json(), async (req, res) => {
     if (Array.isArray(lockedStatus)) {
         for (const groupKey of Object.keys(teamOrder)) {
             if (lockedStatus.includes(groupKey)) {
-                return res.status(403).send(`Skupina ${groupKey} je uzamčena, nelze do ní tipovat.`);
+                return res.status(403).send(`Skupina ${escapeHtml(groupKey)} je uzamčena, nelze do ní tipovat.`);
             }
         }
     }
@@ -1784,8 +1785,8 @@ router.get('/history/prestupy', requireLogin, async (req, res) => {
         const allTeams = await Teams.findAll();
         const leaguesData = await Leagues.findAll();
 
-        const selectedLiga = req.query.liga;
-        const selectedSeason = req.query.season;
+        const selectedLiga = escapeHtml(req.query.liga);
+        const selectedSeason = escapeHtml(req.query.season);
         const selectedGroup = req.query.group ? parseInt(req.query.group) : null;
 
         if (!selectedLiga || !selectedSeason) {
@@ -4123,13 +4124,13 @@ router.get("/image-exporter", requireLogin, async (req, res) => {
     const seasonsFromTeams = [...new Set(teams.map(t => t.season).filter(Boolean))].sort();
     
     // Zjistíme jest je vybraná liga veřejná
-    const selectedLiga = req.query.liga && uniqueLeagues.includes(req.query.liga)
+    const selectedLiga = escapeHtml(req.query.liga && uniqueLeagues.includes(req.query.liga)
         ? req.query.liga
-        : (allowedLeagues.find(l => uniqueLeagues.includes(l)) || uniqueLeagues[0] || "Neurčeno");
+        : (allowedLeagues.find(l => uniqueLeagues.includes(l)) || uniqueLeagues[0] || "Neurčeno"));
     
     // EXPORTER: Filtrování týmů podle vybrané ligy/sezóny v dropdownu (default: všechny)
-    const exporterLiga = req.query.exporterLiga || "all";
-    const exporterSeason = req.query.exporterSeason || "all";
+    const exporterLiga = escapeHtml(req.query.exporterLiga || "all");
+    const exporterSeason = escapeHtml(req.query.exporterSeason || "all");
     
     let teamsList = teams || [];
     if (exporterLiga !== "all") {

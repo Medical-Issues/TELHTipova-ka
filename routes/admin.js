@@ -50,6 +50,7 @@ const {
     refreshStandingsStats
 } = require('../utils/playoffEditor');
 const { createLocalSnapshot, listAvailableSnapshots, restoreFromLocalSnapshot, backupToGitHub } = require('../utils/backupService');
+const escapeHtml = require('escape-html');
 const { 
     scanImageHashes, 
     findDuplicates, 
@@ -158,9 +159,9 @@ router.get('/', requireAdmin, async (req, res) => {
 
     const uniqueLeagues = allLeagues.filter(l => leaguesFromLeagues.includes(l));
 
-    const selectedLiga = req.query.liga && uniqueLeagues.includes(req.query.liga)
+    const selectedLiga = escapeHtml(req.query.liga && uniqueLeagues.includes(req.query.liga)
         ? req.query.liga
-        : uniqueLeagues[0] || allLeagues[0];
+        : uniqueLeagues[0] || allLeagues[0]);
     const teamsByLeague = {};
     teamsFromCurrentSeason.forEach(team => {
         if (!teamsByLeague[team.liga]) teamsByLeague[team.liga] = [];
@@ -174,9 +175,9 @@ router.get('/', requireAdmin, async (req, res) => {
         }
     });
 
-    const selectedSeasonQuery = req.query.season && allSeasons.includes(req.query.season)
+    const selectedSeasonQuery = escapeHtml(req.query.season && allSeasons.includes(req.query.season)
         ? req.query.season
-        : chosenSeason || 'Neurčeno';
+        : chosenSeason || 'Neurčeno');
 
     const filteredMatches = matchesFromCurrentSeason.filter(m =>
         m.liga === selectedLiga && (m.season || 'Neurčeno') === selectedSeasonQuery
@@ -3115,7 +3116,7 @@ router.post('/playoff/auto-generate', express.urlencoded({ extended: true }), re
         res.redirect(`/admin/playoff?league=${encodeURIComponent(league)}`);
     } catch (error) {
         console.error('Chyba při automatickém generování playoff:', error);
-        return res.status(500).send('Nepodařilo se vygenerovat playoff: ' + error.message);
+        return res.status(500).send('Nepodařilo se vygenerovat playoff: ' + escapeHtml(error.message));
     }
 });
 
@@ -3840,7 +3841,7 @@ router.post('/playoff/auto-generate-locked', express.urlencoded({ extended: true
         await logAdminAction(req.session.user, "PLAYOFF_AUTO_GENERATE_LOCKED", `Automaticky generováno ${result.generated} playoff zápasů pro ${league} (${season}) podle locked pozic`, 'playoff', null, req);
         res.redirect(`/admin/playoff?league=${encodeURIComponent(league)}`);
     } else {
-        return res.status(500).send('Nepodařilo se vygenerovat playoff: ' + result.message);
+        return res.status(500).send('Nepodařilo se vygenerovat playoff: ' + escapeHtml(result.message));
     }
 });
 
@@ -3904,7 +3905,7 @@ router.post('/playoff/save-position-config', express.urlencoded({ extended: true
         res.redirect(`/admin/playoff?league=${encodeURIComponent(league)}`);
     } catch (error) {
         console.error('Chyba při ukládání konfigurace pozic:', error);
-        return res.status(500).send('Nepodařilo se uložit konfiguraci: ' + error.message);
+        return res.status(500).send('Nepodařilo se uložit konfiguraci: ' + escapeHtml(error.message));
     }
 });
 
@@ -4480,13 +4481,7 @@ router.get('/togglePostponed/:id', requireAdmin, async (req, res) => {
 });
 
 function escapeStandingsAdminHtml(value) {
-    return String(value ?? '').replace(/[&<>"']/g, character => ({
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        '"': '&quot;',
-        "'": '&#39;'
-    })[character]);
+    return escapeHtml(String(value ?? ''));
 }
 
 function getSubmittedTeamValues(body, fieldName) {
@@ -4687,7 +4682,7 @@ router.post('/standings', express.urlencoded({ extended: true }), requireAdmin, 
                 phase
             );
         } catch (error) {
-            return res.status(400).send(escapeStandingsAdminHtml(error.message));
+            return res.status(400).send(escapeHtml(error.message));
         }
     }
 
@@ -5230,7 +5225,7 @@ router.post('/fix-data-damage', express.urlencoded({ extended: true }), requireA
 
     await logAdminAction(req.session.user, "OPRAVA_DAT", `Opraveno ${teamsFixed} týmů a ${matchesFixed} zápasů s liga = null/undefined na ${targetLiga}`, 'admin', null, req);
 
-    res.send(`<h2>Oprava dokončena</h2><p>Opraveno ${teamsFixed} týmů a ${matchesFixed} zápasů na ligu "${targetLiga}"</p><a href="/admin/check-data-damage">Zkontrolovat znovu</a>`);
+    res.send(`<h2>Oprava dokončena</h2><p>Opraveno ${teamsFixed} týmů a ${matchesFixed} zápasů na ligu "${escapeHtml(targetLiga)}"</p><a href="/admin/check-data-damage">Zkontrolovat znovu</a>`);
 });
 
 router.post('/leagues/delete', express.urlencoded({ extended: true }), requireAdmin, async (req, res) => {
@@ -5391,7 +5386,7 @@ router.get('/teams/points', requireAdmin, async (req, res) => {
         ? allSeasonData[selectedSeason].leagues
         : [];
 
-    const selectedLiga = req.query.liga || (seasonLeagues.length > 0 ? seasonLeagues[0].name : null);
+    const selectedLiga = escapeHtml(req.query.liga || (seasonLeagues.length > 0 ? seasonLeagues[0].name : null));
 
     // Filter teams by selectedSeason - admin should only see active teams from current season
     const teamsFromCurrentSeason = teams.filter(t => t.active === true && t.season === selectedSeason);
@@ -5958,7 +5953,9 @@ router.post('/matches/import-run', express.urlencoded({ extended: true }), requi
         return res.status(403).send('Neplatný CSRF token');
     }
     
-    const { url, liga, season, dateFrom, dateTo, lockImported, group } = req.body;
+    const { url, dateFrom, dateTo, lockImported, group } = req.body;
+    const liga = escapeHtml(req.body.liga);
+    const season = escapeHtml(req.body.season);
     const shouldLock = lockImported === 'on';
     const selectedGroup = group ? parseInt(group) : null;
 
@@ -6004,7 +6001,7 @@ router.post('/matches/import-run', express.urlencoded({ extended: true }), requi
                 <main class="main_page" style="flex-direction: column; align-items: center; padding: 40px;">
                     <div class="stats-container" style="border: 2px solid red; background: #330000;">
                         <h2 style="color: red;">❌ Chyba při importu</h2>
-                        <p style="color: white;">${importResult.error || 'Nepodařilo se stáhnout data z Livesportu'}</p>
+                        <p style="color: white;">${escapeHtml(importResult.error || 'Nepodařilo se stáhnout data z Livesportu')}</p>
                         <div style="margin-top: 20px;">
                             <a href="/admin/matches/import" class="action-btn" style="background-color: #333; border: 1px solid orangered;">← Zpět na import</a>
                         </div>
@@ -6104,7 +6101,7 @@ router.post('/matches/import-run', express.urlencoded({ extended: true }), requi
                             Tyto týmy se nepodařilo najít v databázi. Zkontrolujte, zda máte vytvořené všechny týmy pro ligu ${liga}.
                         </p>
                         <ul style="color: white; text-align: left; columns: 1; max-height: 200px; overflow-y: auto;">
-                            ${importResult.notFoundTeams.map(t => `<li>${t}</li>`).join('')}
+                            ${importResult.notFoundTeams.map(t => `<li>${escapeHtml(t)}</li>`).join('')}
                         </ul>
                     </div>
                     ` : ''}
@@ -6138,8 +6135,8 @@ router.post('/matches/import-run', express.urlencoded({ extended: true }), requi
             <main class="main_page" style="flex-direction: column; align-items: center; padding: 40px;">
                 <div class="stats-container" style="border: 2px solid red; background: #330000;">
                     <h2 style="color: red;">❌ Chyba při importu</h2>
-                    <p style="color: white;">${error.message}</p>
-                    <pre style="color: #ff9999; background: #220000; padding: 10px;  overflow-x: auto;">${error.stack}</pre>
+                    <p style="color: white;">${escapeHtml(error.message)}</p>
+                    <pre style="color: #ff9999; background: #220000; padding: 10px;  overflow-x: auto;">${escapeHtml(error.stack)}</pre>
                     <div style="margin-top: 20px;">
                         <a href="/admin/matches/import" class="action-btn" style="background-color: #333; border: 1px solid orangered;">← Zpět na import</a>
                     </div>
@@ -7064,7 +7061,7 @@ router.get('/images/reset-hashes', requireAdmin, async (req, res) => {
         res.redirect('/admin/images/manage');
     } catch (err) {
         console.error('Chyba při resetu hashů:', err);
-        res.status(500).send('Chyba při resetu hashů: ' + err.message);
+        res.status(500).send('Chyba při resetu hashů: ' + escapeHtml(err.message));
     }
 });
 
@@ -7150,7 +7147,7 @@ router.get('/images/sync', requireAdmin, async (req, res) => {
         
     } catch (err) {
         console.error('Chyba při sync:', err);
-        res.status(500).send('Chyba synchronizace: ' + err.message);
+        res.status(500).send('Chyba synchronizace: ' + escapeHtml(err.message));
     }
 });
 
@@ -7288,7 +7285,7 @@ router.get('/images/diagnose', requireAdmin, async (req, res) => {
         res.send(html);
     } catch (err) {
         console.error('Chyba v diagnostice:', err);
-        res.status(500).send('Chyba diagnostiky: ' + err.message);
+        res.status(500).send('Chyba diagnostiky: ' + escapeHtml(err.message));
     }
 });
 
@@ -7374,8 +7371,8 @@ router.get('/images/delete/:filename', requireAdmin, async (req, res) => {
 // Endpoint pro modal výběru obrázku (použitelný z formulářů)
 router.get('/images/selector', requireAdmin, async (req, res) => {
     const availableImages = getAvailableImages();
-    const callbackField = req.query.callback || 'selectedLogo';
-    const previewId = req.query.preview || 'logoPreview';
+    const callbackField = escapeHtml(req.query.callback || 'selectedLogo');
+    const previewId = escapeHtml(req.query.preview || 'logoPreview');
     
     let html = `
     <!DOCTYPE html>
@@ -7566,7 +7563,7 @@ router.get('/transfers/manage', requireAdmin, async (req, res) => {
         const allowedLeagues = await AllowedLeagues.findAll();
         const leaguesForSeason = allowedLeagues[selectedSeason] || [];
         await TransferLeagues.findAll();
-        const selectedLiga = req.query.liga || leaguesForSeason[0];
+        const selectedLiga = escapeHtml(req.query.liga || leaguesForSeason[0]);
         
         // Načtení nastavení výchozího zobrazení
     const settingsData = await Settings.findAll();
@@ -8278,7 +8275,7 @@ router.get('/broadcast-ping', requireAdmin, async (req, res) => {
 
     } catch (e) {
         console.error("Chyba v broadcast-ping:", e);
-        res.send(`Chyba serveru: ${e.message}`);
+        res.send(`Chyba serveru: ${escapeHtml(e.message)}`);
     }
 });
 router.get('/users', requireAdmin, async (req, res) => {
@@ -8648,7 +8645,8 @@ router.post('/matches/bulk-delete', express.urlencoded({ extended: true }), requ
 // ==========================================
 router.get('/matches/bulk-lock', requireAdmin, async (req, res) => {
     try {
-        const { liga, season } = req.query;
+        const liga = escapeHtml(req.query.liga);
+        const season = escapeHtml(req.query.season);
 
         // Načtení dat
         const allMatches = await Matches.findAll();
@@ -9092,7 +9090,7 @@ router.post('/playoff/templates/edit/:key', express.urlencoded({ extended: true,
     } catch (e) {
         console.error('[Playoff Edit] JSON parse error:', e.message);
         console.error('[Playoff Edit] Structure received:', structure?.substring(0, 200));
-        res.status(400).send(`Chyba v JSON struktuře: ${e.message}`);
+        res.status(400).send(`Chyba v JSON struktuře: ${escapeHtml(e.message)}`);
     }
 });
 
@@ -9392,9 +9390,10 @@ router.post('/transfer-data', express.urlencoded({ extended: true }), requireAdm
             return res.status(403).send('Neplatný CSRF token');
         }
         
-        const { sourceSeason, selectedLeagues, transferMatches, transferTeams, transferPlayoff, transferPlayoffTemplates, 
+        const { selectedLeagues, transferMatches, transferTeams, transferPlayoff, transferPlayoffTemplates, 
                 transferLeagueStatus, transferTeamBonuses, transferTableTips, transferTransfers,
                 transferStandingsRules } = req.body;
+        const sourceSeason = escapeHtml(req.body.sourceSeason);
         
         if (!sourceSeason) {
             return res.status(400).json({ success: false, message: 'Zdrojová sezóna není vybrána.' });
@@ -9698,7 +9697,7 @@ router.post('/transfer-data', express.urlencoded({ extended: true }), requireAdm
         <div class="results-container">
             <h1>🎉 Převod dat dokončen</h1>
             <p style="color: #ccc; margin-bottom: 20px;">
-                Převod dat ze sezóny <strong>${sourceSeason}</strong> do aktuální sezóny <strong>${currentSeason}</strong> byl dokončen.
+                Převod dat ze sezóny <strong>${escapeHtml(sourceSeason)}</strong> do aktuální sezóny <strong>${escapeHtml(currentSeason)}</strong> byl dokončen.
             </p>
             
             <h3>📋 Výsledky převodu:</h3>
@@ -9710,7 +9709,7 @@ router.post('/transfer-data', express.urlencoded({ extended: true }), requireAdm
             if (result.includes('⚠️')) cssClass = 'result-warning';
             if (result.includes('❌')) cssClass = 'result-error';
             
-            resultsHtml += `<div class="result-item ${cssClass}">${result}</div>`;
+            resultsHtml += `<div class="result-item ${cssClass}">${escapeHtml(result)}</div>`;
         });
         
         resultsHtml += `
@@ -9843,7 +9842,7 @@ router.get('/fix-season-25-26', requireAdmin, async (req, res) => {
 </head>
 <body style="background: #121212; color: white; padding: 20px;">
     <h1 style="color: #dc3545;">❌ Chyba při nastavování sezón</h1>
-    <p>${error.message}</p>
+    <p>${escapeHtml(error.message)}</p>
     <a href="/admin" style="color: orangered;">← Zpět na admin panel</a>
 </body>
 </html>`);
@@ -10045,7 +10044,7 @@ router.get('/diagnose-seasons', requireAdmin, async (req, res) => {
         
     } catch (error) {
         console.error('Chyba při diagnostice:', error);
-        res.status(500).send('Chyba při diagnostice: ' + error.message);
+        res.status(500).send('Chyba při diagnostice: ' + escapeHtml(error.message));
     }
 });
 
@@ -10110,7 +10109,7 @@ router.get('/fix-teams-season', requireAdmin, async (req, res) => {
 
     } catch (error) {
         console.error('Chyba při nastavování sezón:', error);
-        res.status(500).send('Chyba: ' + error.message);
+        res.status(500).send('Chyba: ' + escapeHtml(error.message));
     }
 });
 
@@ -10587,7 +10586,7 @@ Martin Černý,Brankář,30"></textarea>
         res.send(html);
     } catch (error) {
         console.error('Chyba při načítání soupisky:', error);
-        res.status(500).send('Chyba: ' + error.message);
+        res.status(500).send('Chyba: ' + escapeHtml(error.message));
     }
 });
 
@@ -11881,7 +11880,7 @@ router.get('/backups', requireAdmin, async (req, res) => {
         res.send(html);
     } catch (err) {
         console.error('Chyba při zobrazení snapshotů:', err);
-        res.status(500).send('Chyba: ' + err.message);
+        res.status(500).send('Chyba: ' + escapeHtml(err.message));
     }
 });
 
@@ -11895,7 +11894,7 @@ router.post('/backups/create-snapshot', express.urlencoded({ extended: true }), 
         await logAdminAction(req.session.user, "MANUÁLNÍ_SNAPSHOT", 'Vytvořen manuální snapshot databáze', 'admin', null, req);
         res.redirect('/admin/backups');
     } catch (err) {
-        res.status(500).send('Chyba při tvorbě snapshotu: ' + err.message);
+        res.status(500).send('Chyba při tvorbě snapshotu: ' + escapeHtml(err.message));
     }
 });
 
@@ -11909,7 +11908,7 @@ router.post('/backups/backup-github', express.urlencoded({ extended: true }), re
         await logAdminAction(req.session.user, "GITHUB_ZÁLOHA", 'Spuštěna manuální záloha do GitHub repozitáře (' + result.uploadedCount + ' souborů)', 'admin', null, req);
         res.redirect('/admin/backups');
     } catch (err) {
-        res.status(500).send('Chyba při záloze na GitHub: ' + err.message);
+        res.status(500).send('Chyba při záloze na GitHub: ' + escapeHtml(err.message));
     }
 });
 
@@ -11929,7 +11928,7 @@ router.post('/backups/restore', express.urlencoded({ extended: true }), requireA
         await logAdminAction(req.session.user, "OBNOVA_ZE_SNAPSHOTU", 'Obnovena databáze ze snapshotu: ' + path.basename(decodedPath), 'admin', null, req, 'warning');
         res.send('<h2>✅ Databáze byla úspěšně obnovena!</h2><p>Počty obnovených záznamů: ' + JSON.stringify(result.restoredCounts) + '</p><br><a href="/admin/backups">Zpět na správu záloh</a> | <a href="/admin">Zpět do administrace</a>');
     } catch (err) {
-        res.status(500).send('Chyba při obnově databáze: ' + err.message);
+        res.status(500).send('Chyba při obnově databáze: ' + escapeHtml(err.message));
     }
 });
 
@@ -11941,12 +11940,7 @@ const TIPS_MANAGER_MAX_ATTEMPTS = 5;
 const TIPS_MANAGER_LOCK_DURATION_MS = 5 * 60 * 1000; // 5 minut při překročení pokusů
 
 function escapeTipsHtml(value = '') {
-    return String(value ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+    return escapeHtml(String(value ?? ''));
 }
 
 async function verifyTipsManagerPassword(input) {
@@ -12824,7 +12818,7 @@ router.get('/tips', requireAdmin, async (req, res) => {
         res.send(html);
     } catch (err) {
         console.error('Chyba při načítání /admin/tips:', err);
-        res.status(500).send('Chyba při načítání správy tipů: ' + err.message);
+        res.status(500).send('Chyba při načítání správy tipů: ' + escapeHtml(err.message));
     }
 });
 
