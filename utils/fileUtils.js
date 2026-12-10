@@ -925,22 +925,34 @@ async function evaluateRegularSeasonTable(season, liga, groupKey = null, isForLe
     }
 }
 
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 async function renderErrorHtml(res, message, code = 500) {
-    res.status(code).send(`
+    const safeCode = Number.isInteger(Number(code)) ? Number(code) : 500;
+    const safeMessage = escapeHtml(message);
+
+    res.status(safeCode).send(`
         <!DOCTYPE html>
         <html lang="cs">
         <head>
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>Vyloučení ${code} – TELHTipovačka</title>
+            <title>Vyloučení ${safeCode} – TELHTipovačka</title>
             <link rel="stylesheet" href="/css/modern-design.css" />
             <link rel="icon" href="/images/logo.png">
         </head>
         <body class="login_body">
             <div class="login-container">
                 <img src="/images/logo.png" alt="Logo" class="login-logo">
-                <h1>Pískáme chybu ${code}</h1>
-                <p class="login-subtitle">${message}</p>
+                <h1>Pískáme chybu ${safeCode}</h1>
+                <p class="login-subtitle">${safeMessage}</p>
                 <a href="javascript:history.back()" class="login_button" style="text-align:center; text-decoration:none;">➔ Zpátky na střídačku</a>
             </div>
         </body>
