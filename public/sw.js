@@ -1,5 +1,5 @@
 console.log("[SW] Service Worker Loaded...");
-const SW_VERSION = '1.4.1';
+const SW_VERSION = '1.4.2';
 self.addEventListener('install', () => {
     console.log('[SW] Installing version:', SW_VERSION);
     self.skipWaiting();

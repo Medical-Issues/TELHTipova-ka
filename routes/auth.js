@@ -13,7 +13,7 @@ const loginAttempts = new Map();
 const adminLoginAttempts = new Map();
 
 // Funkce pro logování neúspěšných pokusů do MongoDB
-async function logFailedLogin(ip, username, reason) {
+async function logFailedLogin(ip, username, reason, req = null) {
     try {
         const { connectToDatabase } = require('../config/database');
         const db = await connectToDatabase();
@@ -24,7 +24,7 @@ async function logFailedLogin(ip, username, reason) {
             ip: ip,
             username: username || 'unknown',
             reason: reason, // 'user_not_found' nebo 'wrong_password'
-            userAgent: req?.get('User-Agent') || 'unknown'
+            userAgent: req?.get?.('User-Agent') || 'unknown'
         });
     } catch (error) {
         // Ignorovat chyby logování - nesmí blokovat přihlášení
@@ -170,7 +170,7 @@ router.post('/login', express.urlencoded({ extended: true }), checkBruteForce, a
             loginAttempts.get(ip).push(Date.now());
         }
         // Logovat do DB
-        await logFailedLogin(ip, username, 'user_not_found');
+        await logFailedLogin(ip, username, 'user_not_found', req);
         await logUserAction(username, "LOGIN", `Neúspěšné přihlášení: uživatel nenalezen - ${username}`, 'user', null, req, 'warning', false);
         return res.redirect('/auth/login?error=1');
     }
@@ -209,7 +209,7 @@ router.post('/login', express.urlencoded({ extended: true }), checkBruteForce, a
             loginAttempts.get(ip).push(Date.now());
         }
         // Logovat do DB
-        await logFailedLogin(ip, username, 'wrong_password');
+        await logFailedLogin(ip, username, 'wrong_password', req);
         await logUserAction(username, "LOGIN", `Neúspěšné přihlášení: špatné heslo - ${username}`, 'user', null, req, 'warning', false);
         return res.redirect("/auth/login?error=1");
     }
