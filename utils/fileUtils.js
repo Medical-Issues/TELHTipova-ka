@@ -925,14 +925,7 @@ async function evaluateRegularSeasonTable(season, liga, groupKey = null, isForLe
     }
 }
 
-function escapeHtml(value) {
-    return String(value ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
+const escapeHtml = require('escape-html');
 
 async function renderErrorHtml(res, message, code = 500) {
     const safeCode = Number.isInteger(Number(code)) ? Number(code) : 500;
