@@ -293,15 +293,29 @@ function listAvailableSnapshots() {
 }
 
 /**
- * Restore MongoDB from a specific snapshot file
- * @param {string} snapshotPath 
+ - Restore MongoDB from a specific snapshot file
+ - @param {string} snapshotPath
  */
 async function restoreFromLocalSnapshot(snapshotPath) {
-    if (!fs.existsSync(snapshotPath)) {
-        throw new Error(`Snapshot soubor ${snapshotPath} neexistuje.`);
+    if (typeof snapshotPath !== 'string' || !snapshotPath) {
+        throw new Error('Neplatná cesta ke snapshotu.');
     }
 
-    const raw = fs.readFileSync(snapshotPath, 'utf8');
+    const allowedRoot = path.resolve(BACKUPS_DIR);
+    const resolvedSnapshot = path.resolve(snapshotPath);
+
+    if (
+        !resolvedSnapshot.startsWith(allowedRoot + path.sep) ||
+        !resolvedSnapshot.endsWith('.json')
+    ) {
+        throw new Error('Nepovolená cesta ke snapshotu (mimo složku záloh).');
+    }
+
+    if (!fs.existsSync(resolvedSnapshot)) {
+        throw new Error(`Snapshot soubor ${resolvedSnapshot} neexistuje.`);
+    }
+
+    const raw = fs.readFileSync(resolvedSnapshot, 'utf8');
     const dump = JSON.parse(raw);
 
     if (!dump.collections) {
@@ -320,10 +334,10 @@ async function restoreFromLocalSnapshot(snapshotPath) {
     for (const [colName, docs] of Object.entries(dump.collections)) {
         if (!CORE_COLLECTIONS.includes(colName)) continue;
         const col = db.collection(colName);
-        
+
         // Clear collection
         await col.deleteMany({});
-        
+
         // Insert docs
         if (Array.isArray(docs) && docs.length > 0) {
             const { ObjectId } = require('mongodb');
@@ -344,10 +358,7 @@ async function restoreFromLocalSnapshot(snapshotPath) {
 
 module.exports = {
     CORE_COLLECTIONS,
-    dumpMongoCollections,
-    exportMongoToDataFolder,
     createLocalSnapshot,
-    cleanupOldSnapshots,
     backupToGitHub,
     listAvailableSnapshots,
     restoreFromLocalSnapshot

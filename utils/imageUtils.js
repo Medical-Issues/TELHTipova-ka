@@ -136,12 +136,28 @@ function hammingDistance(hash1, hash2) {
 }
 
 /**
- * Vytvoří MD5 hash souboru pro detekci identických souborů
- * @param {string} filePath - Cesta k souboru
- * @returns {string} - MD5 hash
+ - Vytvoří MD5 hash souboru pro detekci identických souborů
+ - @param {string} filePath - Cesta k souboru
+ - @returns {string} - MD5 hash
  */
 function generateFileHash(filePath) {
-    const fileBuffer = fs.readFileSync(filePath);
+    if (typeof filePath !== 'string' || !filePath) {
+        throw new Error('Neplatná cesta k souboru.');
+    }
+
+    const os = require('os');
+    const projectRoot = path.resolve(__dirname, '..');
+    const tempRoot = path.resolve(os.tmpdir());
+    const resolvedPath = path.resolve(filePath);
+
+    const isInsideProject = resolvedPath.startsWith(projectRoot + path.sep);
+    const isInsideTemp = resolvedPath.startsWith(tempRoot + path.sep);
+
+    if (!isInsideProject && !isInsideTemp) {
+        throw new Error('Nepovolená cesta k souboru mimo adresář aplikace.');
+    }
+
+    const fileBuffer = fs.readFileSync(resolvedPath);
     return crypto.createHash('md5').update(fileBuffer).digest('hex');
 }
 

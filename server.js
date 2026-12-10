@@ -6,6 +6,7 @@ console.log("=== BEZÍCÍ VERZE NODE.JS ===", process.version);
 const express = require('express');
 const path = require('path');
 const bodyParser = require("body-parser");
+const crypto = require('crypto');
 const session = require("express-session");
 const { default: MongoStore } = require('connect-mongo');
 const fs = require('fs');
@@ -182,7 +183,7 @@ app.use((req, res, next) => {
 
 // CSRF token generátor a middleware
 function generateCsrfToken() {
-    return require('crypto').randomBytes(32).toString('hex');
+    return crypto.randomBytes(32).toString('hex');
 }
 
 function csrfMiddleware(req, res, next) {
@@ -196,11 +197,18 @@ function csrfMiddleware(req, res, next) {
     if (['POST', 'PUT', 'DELETE'].includes(req.method)) {
         const token = req.body?._csrf || req.headers['x-csrf-token'] || req.query._csrf;
 
-        if (!token) {
+        if (typeof token !== 'string' || !token) {
             return res.status(403).json({ error: 'CSRF token missing' });
         }
 
-        if (token !== req.session.csrfToken) {
+        const expectedToken = req.session.csrfToken;
+        const tokenBuf = Buffer.from(token, 'utf8');
+        const expectedBuf = Buffer.from(expectedToken, 'utf8');
+
+        if (
+            tokenBuf.length !== expectedBuf.length ||
+            !crypto.timingSafeEqual(tokenBuf, expectedBuf)
+        ) {
             return res.status(403).json({ error: 'CSRF token invalid' });
         }
     }

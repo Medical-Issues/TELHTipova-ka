@@ -304,77 +304,130 @@ window.openRecentActivityModal = function() {
             const safeTotalPossible = Number(totalPossible) || 0;
             const pct = safeTotalPossible > 0 ? Math.round((safeTotalEarned / safeTotalPossible) * 100) : 0;
 
-            let matchesListHtml;
-            if (results && results.length > 0) {
-                matchesListHtml = results.map(m => {
-                    let tipBadgeHtml;
-                    if (!m.userPicked) {
-                        tipBadgeHtml = `<span class="activity-tip-badge untipped">Netipováno (0b)</span>`;
-                    } else if (m.isCorrect) {
-                        tipBadgeHtml = `<span class="activity-tip-badge correct">✓ Tip: ${escapeHtmlClient(m.userPicked)} (+${Number(m.points) || 0}b)</span>`;
-                    } else {
-                        tipBadgeHtml = `<span class="activity-tip-badge wrong">✗ Tip: ${escapeHtmlClient(m.userPicked)} (0b)</span>`;
-                    }
+            const card = document.createElement('div');
+            card.className = 'app-modal-card';
+            card.onclick = (e) => e.stopPropagation();
 
-                    const totalCommunity = (Number(m.community.home) || 0) + (Number(m.community.away) || 0);
-                    const correctCount = m.winner === 'home' ? (Number(m.community.home) || 0) : (m.winner === 'away' ? (Number(m.community.away) || 0) : 0);
-                    const communityPct = totalCommunity > 0 ? Math.round((correctCount / totalCommunity) * 100) : 0;
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'app-modal-close';
+            closeBtn.innerHTML = '&times;';
+            closeBtn.onclick = () => window.closeAppModal();
+            card.appendChild(closeBtn);
 
-                    return `
-                        <div class="activity-match-card">
-                            <div class="activity-match-top">
-                                <div class="activity-teams">
-                                    <img src="${safeLogoUrl(m.homeLogo)}" alt="">
-                                    <span>${escapeHtmlClient(m.homeName)}</span>
-                                    <span style="color: var(--text-dim); margin: 0 2px;">vs</span>
-                                    <span>${escapeHtmlClient(m.awayName)}</span>
-                                    <img src="${safeLogoUrl(m.awayLogo)}" alt="">
-                                </div>
-                                <span class="activity-score-badge">${escapeHtmlClient(m.score)}${m.ot ? '<small style="font-size:10px; color:var(--accent-amber);">p</small>' : ''}</span>
-                            </div>
-                            <div class="activity-match-bottom">
-                                ${tipBadgeHtml}
-                                <span class="activity-community-stats">Trefilo ${correctCount} z ${totalCommunity} tipérů (${communityPct}%)</span>
-                            </div>
-                        </div>
-                    `;
-                }).join('');
-            } else {
-                matchesListHtml = `
-                    <div style="text-align: center; padding: 30px 10px; color: var(--text-dim, #64748b);">
-                        Zatím zde nejsou žádné vyhodnocené zápasy.
-                    </div>
-                `;
-            }
+            const header = document.createElement('div');
+            header.style.marginBottom = '16px';
+            header.innerHTML = `
+                <h3 style="margin: 0 0 4px 0; font-size: 18px; font-weight: 800; color: #fff; display: flex; align-items: center; gap: 8px;">
+                    ⚡ Nedávné výsledky & Tvoje body
+                </h3>
+                <p style="margin: 0; font-size: 12px; color: var(--text-muted, #94a3b8);">Rychlý přehled tvých trefených tipů z posledních odehraných zápasů</p>
+            `;
+            card.appendChild(header);
 
-            container.innerHTML = `
-                <div class="app-modal-card" onclick="event.stopPropagation()">
-                    <button type="button" class="app-modal-close" onclick="window.closeAppModal()">&times;</button>
-                    
-                    <div style="margin-bottom: 16px;">
-                        <h3 style="margin: 0 0 4px 0; font-size: 18px; font-weight: 800; color: #fff; display: flex; align-items: center; gap: 8px;">
-                            ⚡ Nedávné výsledky & Tvoje body
-                        </h3>
-                        <p style="margin: 0; font-size: 12px; color: var(--text-muted, #94a3b8);">Rychlý přehled tvých trefených tipů z posledních odehraných zápasů</p>
-                    </div>
-
-                    <div class="activity-banner">
-                        <div class="activity-banner-stats">
-                            <span class="activity-banner-title">Bilance z posledních ${safeTotalPossible} zápasů</span>
-                            <span class="activity-banner-score">+${safeTotalEarned} bodů</span>
-                        </div>
-                        <div style="text-align: right;">
-                            <span style="font-size: 20px; font-weight: 800; color: ${pct >= 50 ? 'var(--accent-green, #22c55e)' : '#f87171'}; font-family: 'JetBrains Mono', monospace;">${pct}%</span>
-                            <div style="font-size: 10px; color: var(--text-dim, #64748b);">úspěšnost</div>
-                        </div>
-                    </div>
-
-                    <div class="modal-section-title">Poslední odehrané zápasy</div>
-                    <div class="activity-matches-list">
-                        ${matchesListHtml}
-                    </div>
+            const banner = document.createElement('div');
+            banner.className = 'activity-banner';
+            banner.innerHTML = `
+                <div class="activity-banner-stats">
+                    <span class="activity-banner-title">Bilance z posledních ${safeTotalPossible} zápasů</span>
+                    <span class="activity-banner-score">+${safeTotalEarned} bodů</span>
+                </div>
+                <div style="text-align: right;">
+                    <span style="font-size: 20px; font-weight: 800; color: ${pct >= 50 ? 'var(--accent-green, #22c55e)' : '#f87171'}; font-family: 'JetBrains Mono', monospace;">${pct}%</span>
+                    <div style="font-size: 10px; color: var(--text-dim, #64748b);">úspěšnost</div>
                 </div>
             `;
+            card.appendChild(banner);
+
+            const sectionTitle = document.createElement('div');
+            sectionTitle.className = 'modal-section-title';
+            sectionTitle.textContent = 'Poslední odehrané zápasy';
+            card.appendChild(sectionTitle);
+
+            const listContainer = document.createElement('div');
+            listContainer.className = 'activity-matches-list';
+
+            if (Array.isArray(results) && results.length > 0) {
+                results.forEach(m => {
+                    const matchCard = document.createElement('div');
+                    matchCard.className = 'activity-match-card';
+
+                    const topRow = document.createElement('div');
+                    topRow.className = 'activity-match-top';
+
+                    const teamsDiv = document.createElement('div');
+                    teamsDiv.className = 'activity-teams';
+
+                    const homeImg = document.createElement('img');
+                    homeImg.src = safeLogoUrl(m.homeLogo);
+                    homeImg.alt = '';
+
+                    const homeSpan = document.createElement('span');
+                    homeSpan.textContent = m.homeName || '';
+
+                    const vsSpan = document.createElement('span');
+                    vsSpan.style.cssText = 'color: var(--text-dim); margin: 0 2px;';
+                    vsSpan.textContent = 'vs';
+
+                    const awaySpan = document.createElement('span');
+                    awaySpan.textContent = m.awayName || '';
+
+                    const awayImg = document.createElement('img');
+                    awayImg.src = safeLogoUrl(m.awayLogo);
+                    awayImg.alt = '';
+
+                    teamsDiv.append(homeImg, homeSpan, vsSpan, awaySpan, awayImg);
+
+                    const scoreBadge = document.createElement('span');
+                    scoreBadge.className = 'activity-score-badge';
+                    scoreBadge.textContent = m.score || '';
+                    if (m.ot) {
+                        const otSmall = document.createElement('small');
+                        otSmall.style.cssText = 'font-size:10px; color:var(--accent-amber);';
+                        otSmall.textContent = 'p';
+                        scoreBadge.appendChild(otSmall);
+                    }
+
+                    topRow.append(teamsDiv, scoreBadge);
+
+                    const bottomRow = document.createElement('div');
+                    bottomRow.className = 'activity-match-bottom';
+
+                    const tipBadge = document.createElement('span');
+                    if (!m.userPicked) {
+                        tipBadge.className = 'activity-tip-badge untipped';
+                        tipBadge.textContent = 'Netipováno (0b)';
+                    } else if (m.isCorrect) {
+                        tipBadge.className = 'activity-tip-badge correct';
+                        tipBadge.textContent = `✓ Tip: ${m.userPicked} (+${Number(m.points) || 0}b)`;
+                    } else {
+                        tipBadge.className = 'activity-tip-badge wrong';
+                        tipBadge.textContent = `✗ Tip: ${m.userPicked} (0b)`;
+                    }
+
+                    const communityHome = Number(m.community?.home) || 0;
+                    const communityAway = Number(m.community?.away) || 0;
+                    const totalCommunity = communityHome + communityAway;
+                    const correctCount = m.winner === 'home' ? communityHome : (m.winner === 'away' ? communityAway : 0);
+                    const communityPct = totalCommunity > 0 ? Math.round((correctCount / totalCommunity) * 100) : 0;
+
+                    const communitySpan = document.createElement('span');
+                    communitySpan.className = 'activity-community-stats';
+                    communitySpan.textContent = `Trefilo ${correctCount} z ${totalCommunity} tipérů (${communityPct}%)`;
+
+                    bottomRow.append(tipBadge, communitySpan);
+                    matchCard.append(topRow, bottomRow);
+                    listContainer.appendChild(matchCard);
+                });
+            } else {
+                const emptyDiv = document.createElement('div');
+                emptyDiv.style.cssText = 'text-align: center; padding: 30px 10px; color: var(--text-dim, #64748b);';
+                emptyDiv.textContent = 'Zatím zde nejsou žádné vyhodnocené zápasy.';
+                listContainer.appendChild(emptyDiv);
+            }
+
+            card.appendChild(listContainer);
+            container.replaceChildren(card);
         })
         .catch(err => {
             container.innerHTML = `

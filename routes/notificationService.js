@@ -224,11 +224,8 @@ async function createVersusImage(homeTeam, awayTeam, matchId, scoreHome = null, 
         return null;
     }
 
-    const outDir = path.join(__dirname, '../public/images/notifications');
+    const outDir = path.resolve(__dirname, '../public/images/notifications');
     if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
-
-    const outPath = path.join(outDir, `match-${matchId}.png`);
-    const publicUrl = `/images/notifications/match-${matchId}.png`;
 
     const width = brand.IMAGE_WIDTH; const height = brand.IMAGE_HEIGHT;
     const canvas = createCanvas(width, height);
@@ -258,10 +255,22 @@ async function createVersusImage(homeTeam, awayTeam, matchId, scoreHome = null, 
     if (matchId === null || matchId === undefined) {
         return notificationBuffer;
     }
+
+    const safeMatchId = String(matchId).replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!safeMatchId) {
+        console.error('[createVersusImage] ERROR: Invalid matchId');
+        return null;
+    }
+
+    const outPath = path.resolve(outDir, `match-${safeMatchId}.png`);
+    if (!outPath.startsWith(outDir + path.sep)) {
+        throw new Error('Neplatná cesta pro uložení obrázku');
+    }
+
+    const publicUrl = `/images/notifications/match-${safeMatchId}.png`;
     fs.writeFileSync(outPath, notificationBuffer);
     return publicUrl;
 }
-
 // Formát času zápasu "HH:MM" (podporuje lokální i ISO formát datetime)
 function formatMatchTime(datetime) {
     if (!datetime) return null;
@@ -307,10 +316,11 @@ async function drawRoundMatchCard(ctx, x, y, w, h, match, teamMap, theme) {
 }
 
 // --- FUNKCE PRO VYTVOŘENÍ OBRÁZKU "KOLO" (všechny zápasy najednou, stejný styl jako versus) ---
+// --- FUNKCE PRO VYTVOŘENÍ OBRÁZKU "KOLO" (všechny zápasy najednou, stejný styl jako versus) ---
 async function createRoundImage(matches, teams, { kicker = 'KOLO', title = null, meta = null } = {}) {
     if (!matches || matches.length === 0) return null;
 
-    const outDir = path.join(__dirname, '../public/images/notifications');
+    const outDir = path.resolve(__dirname, '../public/images/notifications');
     if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
     const branding = await getNotificationImageBranding();
@@ -368,7 +378,10 @@ async function createRoundImage(matches, teams, { kicker = 'KOLO', title = null,
     await drawNotificationBranding(ctx, width, height, branding);
 
     const timestamp = Date.now();
-    const outPath = path.join(outDir, `round-${timestamp}.png`);
+    const outPath = path.resolve(outDir, `round-${timestamp}.png`);
+    if (!outPath.startsWith(outDir + path.sep)) {
+        throw new Error('Neplatná cesta pro uložení obrázku');
+    }
     const publicUrl = `/images/notifications/round-${timestamp}.png`;
 
     try {
