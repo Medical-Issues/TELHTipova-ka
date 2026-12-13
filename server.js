@@ -125,6 +125,7 @@ app.get('/sw.js', (req, res) => {
     const swPath = path.join(__dirname, 'public', 'sw.js');
     if (fs.existsSync(swPath)) {
         res.setHeader('Content-Type', 'application/javascript');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.sendFile(swPath);
     } else {
         res.status(404).send('Service Worker nenalezen na ledě');

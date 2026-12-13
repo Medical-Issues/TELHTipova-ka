@@ -1,5 +1,5 @@
 console.log("[SW] Service Worker Loaded...");
-const SW_VERSION = '1.4.2';
+const SW_VERSION = '1.4.3';
 self.addEventListener('install', () => {
     console.log('[SW] Installing version:', SW_VERSION);
     self.skipWaiting();
@@ -167,7 +167,8 @@ self.addEventListener('notificationclick', e => {
 
 // 3. OFFLINE FALLBACK (jen při navigaci na stránku bez internetu)
 self.addEventListener('fetch', event => {
-    if (event.request.mode === 'navigate') {
+    // Pouze GET navigace - POST formuláře (login, registrace) musí projít beze změny
+    if (event.request.mode === 'navigate' && event.request.method === 'GET') {
         const requestUrl = new URL(event.request.url);
         if (
             requestUrl.origin !== self.location.origin ||
@@ -179,7 +180,7 @@ self.addEventListener('fetch', event => {
             return;
         }
         event.respondWith(
-            fetch(requestUrl.href).catch(() => {
+            fetch(event.request).catch(() => {
                 return new Response(`
                     <!DOCTYPE html>
                     <html lang="cs">
