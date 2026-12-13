@@ -5492,6 +5492,10 @@ router.get('/teams/points', requireAdmin, async (req, res) => {
                 <input type="hidden" name="season" value="${selectedSeason}">
                 <input type="hidden" name="liga" value="${selectedLiga}">
                 <input type="url" name="url" placeholder="URL Livesport tabulky" required style="flex: 1; min-width: 300px; padding: 8px; background: #111; color: white; border: 1px solid #555; border-radius: 4px;">
+                <label style="display: flex; align-items: center; gap: 6px; flex-basis: 100%; color: #ddd;">
+                    <input type="checkbox" name="sendRoundNotification" value="true">
+                    Oznámit odběratelům, že se v lize odehrálo kolo
+                </label>
                 <button type="submit" class="action-btn edit-btn" style="padding: 8px 16px;">Importovat</button>
             </form>
             <small style="color: #888;">Vložte URL stránky s tabulkou na Livesportu (např. https://www.livesport.cz/hokej/cesko/tipsport-extraliga/tabulka/)</small>
@@ -5713,10 +5717,21 @@ router.post('/teams/points/import-standings', express.urlencoded({ extended: tru
         await TeamBonuses.replaceAll(bonusData);
 
         await logAdminAction(req.session.user, "IMPORT_TABULKY", `Importována tabulka z Livesportu pro ${liga} (${season}) - ${updatedCount} týmů`, 'admin', null, req);
+
+        let notificationMessage = '';
+        if (req.body.sendRoundNotification === 'true') {
+            try {
+                await notif.notifyRoundCompleted(liga, season);
+                notificationMessage = ' · Notifikace o odehraném kole byla rozeslána';
+            } catch (notificationError) {
+                console.error('Chyba při odesílání notifikace o odehraném kole:', notificationError);
+                notificationMessage = ' · Import proběhl, ale notifikaci se nepodařilo odeslat';
+            }
+        }
         
         res.json({ 
             success: true, 
-            message: `Importováno ${updatedCount} týmů z Livesportu`,
+            message: `Importováno ${updatedCount} týmů z Livesportu${notificationMessage}`,
             count: updatedCount
         });
 

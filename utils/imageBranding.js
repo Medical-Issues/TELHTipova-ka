@@ -10,10 +10,12 @@ const { loadImage } = require('canvas');
 
 const FONT_FAMILY = 'Arial, sans-serif';
 
-// Jednotné rozlišení všech generovaných obrázků (notifikace i exporty).
-// Poměr 2:1 = 1200×600, aby Windows 11 / Android notifikace obrázek neřízly.
+// Výchozí rozlišení exportních obrázků.
 const IMAGE_WIDTH = 1200;
 const IMAGE_HEIGHT = 600;
+// Windows toast obrázky se zobrazují o něco užší, proto mají vlastní plátno 1.9:1.
+const NOTIFICATION_IMAGE_WIDTH = 1140;
+const NOTIFICATION_IMAGE_HEIGHT = 600;
 
 const THEME = {
     bgColor: '#0f172a',
@@ -574,6 +576,8 @@ module.exports = {
     FONT_FAMILY,
     IMAGE_WIDTH,
     IMAGE_HEIGHT,
+    NOTIFICATION_IMAGE_WIDTH,
+    NOTIFICATION_IMAGE_HEIGHT,
     resolveTheme,
     withAlpha,
     font,

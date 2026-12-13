@@ -174,10 +174,9 @@ async function processCustomImageForNotification(imageUrl) {
         const imgWidth = img.width;
         const imgHeight = img.height;
         
-        // Cílové rozlišení 1200×600 (2:1) - stejné jako všechny ostatní generované
-        // obrázky, aby notifikace (Windows 11 / Android) obrázek neřízly
-        const canvasWidth = brand.IMAGE_WIDTH;
-        const canvasHeight = brand.IMAGE_HEIGHT;
+        // Mírně užší plátno zabrání přetékání obrázku v notifikacích Windows.
+        const canvasWidth = brand.NOTIFICATION_IMAGE_WIDTH;
+        const canvasHeight = brand.NOTIFICATION_IMAGE_HEIGHT;
         const padding = 48;
         const maxWidth = canvasWidth - padding * 2;
         const maxHeight = canvasHeight - padding * 2;
@@ -227,7 +226,7 @@ async function createVersusImage(homeTeam, awayTeam, matchId, scoreHome = null, 
     const outDir = path.resolve(__dirname, '../public/images/notifications');
     if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
 
-    const width = brand.IMAGE_WIDTH; const height = brand.IMAGE_HEIGHT;
+    const width = brand.NOTIFICATION_IMAGE_WIDTH; const height = brand.NOTIFICATION_IMAGE_HEIGHT;
     const canvas = createCanvas(width, height);
     const ctx = canvas.getContext('2d');
     const branding = await getNotificationImageBranding();
@@ -267,7 +266,7 @@ async function createVersusImage(homeTeam, awayTeam, matchId, scoreHome = null, 
         throw new Error('Neplatná cesta pro uložení obrázku');
     }
 
-    const publicUrl = `/images/notifications/match-${safeMatchId}.png`;
+    const publicUrl = `/images/notifications/match-${safeMatchId}.png?v=${Date.now()}`;
     fs.writeFileSync(outPath, notificationBuffer);
     return publicUrl;
 }
@@ -326,18 +325,17 @@ async function createRoundImage(matches, teams, { kicker = 'KOLO', title = null,
     const branding = await getNotificationImageBranding();
     const theme = brand.resolveTheme(branding);
 
-    // Plátno přesně 2:1 (1200x600) + bezpečná zóna 64 px od okrajů,
-    // aby Windows Action Center / Android notifikace nic neřízly
-    const width = brand.IMAGE_WIDTH;
-    const height = brand.IMAGE_HEIGHT;
+    // Užší poměr stran pomáhá zabránit přetékání obrázku v notifikacích Windows.
+    const width = brand.NOTIFICATION_IMAGE_WIDTH;
+    const height = brand.NOTIFICATION_IMAGE_HEIGHT;
     const margin = 64;
     const gap = 18;
     const headerH = 92;
     const footerH = 36;
 
-    // Mřížka: málo zápasů -> 2 sloupce, středně -> 3, hodně -> 4
+    // Jeden zápas využije celou šířku; větší sady se skládají do více sloupců.
     const n = matches.length;
-    const cols = n <= 4 ? 2 : n <= 6 ? 3 : 4;
+    const cols = n === 1 ? 1 : n <= 4 ? 2 : n <= 6 ? 3 : 4;
     const rows = Math.ceil(n / cols);
 
     const gridW = width - margin * 2;
@@ -451,7 +449,7 @@ async function createLeagueWinnerImage(winnerTeam, liga, branding = {}) {
     }
     const publicUrl = `/images/notifications/winner-${safeLiga}-${timestamp}.png`;
 
-    const width = brand.IMAGE_WIDTH; const height = brand.IMAGE_HEIGHT;
+    const width = brand.NOTIFICATION_IMAGE_WIDTH; const height = brand.NOTIFICATION_IMAGE_HEIGHT;
     const canvas = createCanvas(width, height);
     const ctx = canvas.getContext('2d');
     const imageBranding = { ...(await getNotificationImageBranding()), ...branding };
@@ -566,6 +564,20 @@ const notifyNewMatches = async () => {
             { action: 'open_match', title: 'Jdu tipnout! 🚀' },
             { action: 'close', title: 'Zavřít' }
         ]
+    };
+    const users = await getUsers();
+    users.forEach(u => sendToUserDevices(u, payload));
+};
+
+const notifyRoundCompleted = async (liga, season) => {
+    const payload = {
+        title: '🏒 Odehrálo se kolo!',
+        body: `V lize ${liga} se odehrálo kolo (${season}). Tabulka je aktualizována.`,
+        icon: '/images/logo.png',
+        vibrate: [100, 100, 250, 500, 100, 100, 250],
+        url: `/?liga=${encodeURIComponent(liga)}`,
+        tag: `odehrane-kolo-${Date.now()}`,
+        requireInteraction: false
     };
     const users = await getUsers();
     users.forEach(u => sendToUserDevices(u, payload));
@@ -1067,6 +1079,7 @@ const notifyCriticalEvent = async (username, action, entity, entityId, details, 
 
 module.exports = {
     notifyNewMatches,
+    notifyRoundCompleted,
     notifyResult,
     notifySeriesProgress,
     notifyMatchUpdate,
