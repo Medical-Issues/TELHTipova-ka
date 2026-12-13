@@ -1215,16 +1215,24 @@ tr.locked.clinched-neutral td:first-child, tr.locked.neutral td:first-child {
 .team-cell-main {
     display: flex;
     align-items: center;
+    flex-wrap: nowrap;
+    gap: 8px;
     min-width: 0;
     width: 100%;
     white-space: nowrap;
 }
 
-.team-cell-main span {
-    flex: 1 1 auto;
+.team-cell-main > .team-name {
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.team-cell-main > .zone-prob-badge {
+    flex: 0 0 auto;
+    margin-left: auto;
 }
 
 .team-recent-form {

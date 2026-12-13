@@ -1241,7 +1241,7 @@ router.get('/', requireLogin, async (req, res) => {
             <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
             <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
 <title>Tipovačka</title>
-<link rel="stylesheet" href="/css/modern-design.css?v=match-detail-20261129f" />
+<link rel="stylesheet" href="/css/modern-design.css?v=zoneprob-pos-20261213" />
 <script src="/js/version-notification.js"></script>
 <script src="/js/match-tips.js?v=h2h-winner-20261129"></script>
 <link rel="icon" href="/images/logo.png">

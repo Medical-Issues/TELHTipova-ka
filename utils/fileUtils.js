@@ -2017,7 +2017,7 @@ async function generateLeftPanel(data, isHistory = false) {
                     <div class="team-cell">
                         ${teamLogoUrl ? `<img src="${teamLogoUrl}" alt="" class="team-logo-small">` : ''}
                         <div class="team-cell-content">
-                            <div class="team-cell-main"><span>${team.name}</span>${zoneProbHtml}</div>
+                            <div class="team-cell-main"><span class="team-name">${team.name}</span>${zoneProbHtml}</div>
                             ${recentForm.length ? `
                                 <div class="team-recent-form" aria-label="Forma: posledních ${recentForm.length} zápasů">
                                     <div class="team-recent-form-results">
@@ -2602,16 +2602,59 @@ async function createStandingsImage(teamsData, title, withWatermark = true, opti
             if (isMultiGroup && displayName.includes(` (${group})`)) {
                 displayName = displayName.replace(` (${group})`, '');
             }
-            brand.drawText(ctx, displayName, 75, y + 3, { size: 15, minSize: 12, color: textColor, maxWidth: 280 });
 
-            // Zone probability badge
-            if (team._zoneProb && team._zoneProb.quarterfinal > 0) {
-                const probText = team._zoneProb.quarterfinal + '%';
-                ctx.font = 'bold 11px Arial';
-                ctx.fillStyle = theme.gold;
-                ctx.textAlign = 'left';
-                const nameWidth = ctx.measureText(displayName).width;
-                ctx.fillText(probText, 75 + nameWidth + 8, y + 3);
+            // Zone probability badges — pravá strana sloupce TÝM, nikdy nepřekrývají název.
+            // Stejně jako na webu: Top QF a Top playin (QF + playin kumulativně).
+            const hasPlayin = playin > quarterfinal;
+            const badges = [];
+            // Stejné zaokrouhlení jako formatZoneProb na webu: 100 % jen když hodnota
+            // je skutečně 100 (zoneProbability už započítává clinch), jinak max 99.99 %.
+            const fmtProb = (v) => {
+                const r = Math.round((v || 0) * 100) / 100;
+                if (r >= 100) return 100;
+                if (r >= 99.99) return 99.99;
+                if (r <= 0.01) return 0.01;
+                if (r > 99 || r < 1) return r;
+                return Math.round(r);
+            };
+            if (team._zoneProb && (quarterfinal > 0 || playin > 0)) {
+                const zp = team._zoneProb;
+                if (quarterfinal > 0) {
+                    const v = fmtProb(zp.quarterfinal);
+                    if (v > 0) badges.push({ text: `${v}%`, color: theme.gold });
+                }
+                if (hasPlayin) {
+                    const v = fmtProb((zp.quarterfinal || 0) + (zp.playin || 0));
+                    if (v > 0) badges.push({ text: `${v}%`, color: theme.cyan });
+                }
+            }
+
+            ctx.font = brand.font(11);
+            const badgeItems = badges.map(b => ({ ...b, w: ctx.measureText(b.text).width + 14 }));
+            const badgesWidth = badgeItems.reduce((s, b) => s + b.w, 0) + Math.max(0, badgeItems.length - 1) * 6;
+            const badgesRight = 368;
+            const nameMaxWidth = badgeItems.length
+                ? Math.max(80, badgesRight - badgesWidth - 10 - 75)
+                : 280;
+
+            brand.drawText(ctx, displayName, 75, y + 3, { size: 15, minSize: 12, color: textColor, maxWidth: nameMaxWidth });
+
+            if (badgeItems.length) {
+                let bx = badgesRight - badgesWidth;
+                badgeItems.forEach(b => {
+                    ctx.fillStyle = brand.withAlpha(b.color, 0.14);
+                    ctx.strokeStyle = brand.withAlpha(b.color, 0.55);
+                    ctx.beginPath();
+                    ctx.roundRect(bx, y - 5, b.w, 16, 4);
+                    ctx.fill();
+                    ctx.stroke();
+                    ctx.fillStyle = b.color;
+                    ctx.font = brand.font(11);
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(b.text, bx + b.w / 2, y + 3);
+                    bx += b.w + 6;
+                });
             }
 
             // Stats
