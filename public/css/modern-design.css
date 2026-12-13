@@ -1235,6 +1235,31 @@ tr.locked.clinched-neutral td:first-child, tr.locked.neutral td:first-child {
     margin-left: auto;
 }
 
+.rank-final-badge {
+    display: block;
+    width: fit-content;
+    margin: 2px auto 0;
+    padding: 1px 3px;
+    border: 1px solid rgba(16, 185, 129, 0.25);
+    border-radius: 3px;
+    background: rgba(16, 185, 129, 0.08);
+    color: #a7f3d0;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 8px;
+    font-weight: 700;
+    line-height: 1.1;
+    white-space: nowrap;
+}
+
+.rank-final-badge:hover,
+.rank-final-badge:focus-visible {
+    border-color: var(--primary);
+    background: var(--primary-subtle);
+    color: var(--primary-hover);
+    box-shadow: 0 0 0 2px rgba(255, 85, 0, 0.12);
+    outline: none;
+}
+
 .team-recent-form {
     display: flex;
     align-items: center;

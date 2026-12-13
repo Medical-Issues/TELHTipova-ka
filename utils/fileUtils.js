@@ -7,7 +7,8 @@ const brand = require('./imageBranding');
 const { drawBrandedBackground } = brand;
 const {
     calculateClinchStatusesForGroup,
-    calculateCrossGroupClinchStatuses
+    calculateCrossGroupClinchStatuses,
+    getClinchRankPresentation
 } = require('./clinchStatus');
 const { calculateZoneProbabilities } = require('./zoneProbability');
 const { getStandingsCriteria, rankTeams } = require('./standings');
@@ -1940,6 +1941,7 @@ async function generateLeftPanel(data, isHistory = false) {
                 clinchedNeutral
             } = team._clinchStatus;
             let rowClass = currentZone;
+            const rankPresentation = getClinchRankPresentation(index + 1, team._clinchStatus);
 
             if (locked) lockedTeamIds.add(Number(team.id));
             if (clinchedRelegation) rowClass = 'clinched-relegation';
@@ -1948,7 +1950,7 @@ async function generateLeftPanel(data, isHistory = false) {
             else if (clinchedQF) rowClass = 'clinched-quarterfinal';
 
             if (leagueObj.crossGroupTable && (index + 1) === leagueObj.crossGroupPosition && locked) rowClass = 'clinched-crosstable';
-            if (locked) rowClass += ' locked';
+            if (rankPresentation.lockedAtCurrentRank) rowClass += ' locked';
 
             let rankClass = currentZone;
             if (leagueObj.crossGroupTable && (index + 1) === leagueObj.crossGroupPosition) rankClass = 'crosstable';
@@ -2012,7 +2014,10 @@ async function generateLeftPanel(data, isHistory = false) {
             }
 
             html += `<tr class="${rowClass} zone-prob-row" ${rowStyle}>
-                <td class="rank-cell ${rankClass}"><span class="rank-badge">${index + 1}.</span></td>
+                <td class="rank-cell ${rankClass}">
+                    <span class="rank-badge">${index + 1}.</span>
+                    ${rankPresentation.finalRank ? `<span class="rank-final-badge" data-tooltip="${escapeHtmlAttribute(rankPresentation.label)}" aria-label="${escapeHtmlAttribute(rankPresentation.label)}" tabindex="0">🔒 ${rankPresentation.finalRank < index + 1 ? '↑' : '↓'} ${rankPresentation.finalRank}.</span>` : ''}
+                </td>
                 <td>
                     <div class="team-cell">
                         ${teamLogoUrl ? `<img src="${teamLogoUrl}" alt="" class="team-logo-small">` : ''}

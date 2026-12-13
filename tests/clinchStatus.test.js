@@ -3,7 +3,8 @@ const test = require('node:test');
 
 const {
     calculateClinchStatusesForGroup,
-    calculateCrossGroupClinchStatuses
+    calculateCrossGroupClinchStatuses,
+    getClinchRankPresentation
 } = require('../utils/clinchStatus');
 const { getStandingsCriteria, rankTeams } = require('../utils/standings');
 const { buildLeagueTable } = require('../utils/playoffEditor');
@@ -14,6 +15,21 @@ const {
 } = require('../scripts/simulate-clinch-model');
 
 const season = 'test-season';
+
+test('labels a locked final rank without marking a different current rank as locked', () => {
+    assert.deepEqual(
+        getClinchRankPresentation(2, { locked: true, minRank: 3, maxRank: 3 }),
+        { lockedAtCurrentRank: false, finalRank: 3, label: 'Jisté konečné 3. místo' }
+    );
+    assert.deepEqual(
+        getClinchRankPresentation(3, { locked: true, minRank: 3, maxRank: 3 }),
+        { lockedAtCurrentRank: true, finalRank: null, label: '' }
+    );
+    assert.deepEqual(
+        getClinchRankPresentation(2, { locked: false, minRank: 2, maxRank: 3 }),
+        { lockedAtCurrentRank: false, finalRank: null, label: '' }
+    );
+});
 
 function team(id, points, { gf = 0, ga = 0, tiebreaker = 0, wins = 1, losses = 1 } = {}) {
     return {
@@ -51,6 +67,38 @@ function calculateGroup(teams, matches, tiebreakerPriority = 'h2h', scores = {})
         'Test League'
     );
 }
+
+test('resolves the Olympic group C three-team tie in the same order as the standings', () => {
+    const teams = [
+        team(95, 9, { gf: 16, ga: 5, wins: 3, losses: 0 }),
+        team(93, 3, { gf: 7, ga: 10, wins: 1, losses: 2 }),
+        team(92, 3, { gf: 8, ga: 11, wins: 1, losses: 2 }),
+        team(94, 3, { gf: 7, ga: 12, wins: 1, losses: 2 })
+    ];
+    const matches = [
+        completedMatch(93, 94, 3, 4),
+        completedMatch(95, 92, 6, 3),
+        completedMatch(94, 95, 1, 5),
+        completedMatch(92, 94, 4, 2),
+        completedMatch(95, 93, 5, 1),
+        completedMatch(93, 92, 3, 1)
+    ];
+    const result = calculateGroup(teams, matches);
+
+    assert.deepEqual(
+        result.map(item => [item.id, item._clinchStatus.minRank, item._clinchStatus.maxRank]),
+        [[95, 1, 1], [93, 2, 2], [92, 3, 3], [94, 4, 4]]
+    );
+    assert.deepEqual(
+        rankTeams(teams, {
+            season,
+            liga: 'Test League',
+            matches,
+            criteria: getStandingsCriteria({})
+        }).map(item => item.id),
+        [95, 93, 92, 94]
+    );
+});
 
 test('uses head-to-head mini-table goal difference when configured', () => {
     const teams = [

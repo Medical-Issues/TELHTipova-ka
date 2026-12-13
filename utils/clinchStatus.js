@@ -1,4 +1,4 @@
-const { getStandingsCriteria } = require('./standings');
+const { getStandingsCriteria, rankTeams } = require('./standings');
 
 function getTeamZone(index, totalTeams, cfg) {
     const pos = index + 1;
@@ -168,8 +168,11 @@ function compareScenarioTeams(
             case 'directResult': {
                 if (groupIds.length !== 2) return 0;
                 const opponent = groupIds.find(candidate => candidate !== id);
-                return (scenarioH2H.get(id)?.get(opponent) || 0) -
-                    (scenarioH2H.get(opponent)?.get(id) || 0);
+                const hasFutureMeeting = futureMatches.some(match =>
+                    groupSet.has(Number(match.homeTeamId)) && groupSet.has(Number(match.awayTeamId))
+                );
+                if (hasFutureMeeting) return null;
+                return headToHeadGoalDiff.get(id)?.get(opponent) || 0;
             }
             case 'goalDifference':
                 return remainingGames ? null : totalGoalDiff.get(id) || 0;
@@ -296,6 +299,34 @@ function calculateScenarioRankBounds(
             tiebreakCoverage: 'not-evaluated',
             nodesVisited: 0,
             scenarios: 0
+        };
+    }
+    if (futureMatches.length === 0) {
+        const rankedTeams = rankTeams(teams, {
+            season,
+            matches: completedMatches,
+            liga,
+            scores,
+            criteria: getStandingsCriteria(leagueObj, phase)
+        });
+        const rankByTeamId = new Map(rankedTeams.map((team, index) => [Number(team.id), index + 1]));
+        const rankBounds = new Map(teams.map(team => {
+            const rank = rankByTeamId.get(Number(team.id));
+            return [Number(team.id), { minRank: rank, maxRank: rank }];
+        }));
+        const hasOverallGoalDifference = getStandingsCriteria(leagueObj, phase).some(criterion =>
+            (typeof criterion === 'string' ? criterion : criterion?.type) === 'goalDifference'
+        );
+        return {
+            rankBounds,
+            status: 'complete',
+            tiebreakCoverage: hasOverallGoalDifference
+                ? 'points-manual-h2h-points-overall-goal-diff-h2h-goals-conservative-unknowns'
+                : 'points-manual-h2h-points-h2h-goals-overall-goal-diff-conservative-unknowns',
+            nodesVisited: 0,
+            scenarios: 1,
+            prunedBranches: 0,
+            earlyTerminated: false
         };
     }
     const completedGoalTotals = new Map(teamIds.map(id => [id, { gf: 0, ga: 0 }]));
@@ -907,8 +938,21 @@ function calculateCrossGroupClinchStatuses(
     });
 }
 
+function getClinchRankPresentation(currentRank, clinchStatus = {}) {
+    const hasLockedRank = clinchStatus.locked && Number.isInteger(clinchStatus.minRank) &&
+        clinchStatus.minRank === clinchStatus.maxRank;
+    const hasDifferentLockedRank = hasLockedRank && Number(currentRank) !== clinchStatus.minRank;
+
+    return {
+        lockedAtCurrentRank: hasLockedRank && Number(currentRank) === clinchStatus.minRank,
+        finalRank: hasDifferentLockedRank ? clinchStatus.minRank : null,
+        label: hasDifferentLockedRank ? `Jisté konečné ${clinchStatus.minRank}. místo` : ''
+    };
+}
+
 // Helper function for ranking teams in scenarios (simplified version of rankTeams)
 module.exports = {
     calculateClinchStatusesForGroup,
-    calculateCrossGroupClinchStatuses
+    calculateCrossGroupClinchStatuses,
+    getClinchRankPresentation
 };

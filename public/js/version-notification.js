@@ -4,29 +4,29 @@
 
     const STORAGE_KEY = 'tipovacka_last_seen_version';
     const API_URL = '/api/version';
-    let activeTeamFormTarget = null;
-    let teamFormTooltip = null;
+    let activeTooltipTarget = null;
+    let tooltipElement = null;
 
-    function hideTeamFormTooltip() {
-        teamFormTooltip?.remove();
-        teamFormTooltip = null;
-        activeTeamFormTarget = null;
+    function hideTooltip() {
+        tooltipElement?.remove();
+        tooltipElement = null;
+        activeTooltipTarget = null;
     }
 
-    function showTeamFormTooltip(target) {
+    function showTooltip(target) {
         const text = target.dataset.tooltip;
         if (!text) return;
-        if (activeTeamFormTarget === target && teamFormTooltip) return;
+        if (activeTooltipTarget === target && tooltipElement) return;
 
-        hideTeamFormTooltip();
-        activeTeamFormTarget = target;
-        teamFormTooltip = document.createElement('div');
-        teamFormTooltip.className = 'team-form-tooltip';
-        teamFormTooltip.textContent = text;
-        document.body.appendChild(teamFormTooltip);
+        hideTooltip();
+        activeTooltipTarget = target;
+        tooltipElement = document.createElement('div');
+        tooltipElement.className = 'team-form-tooltip';
+        tooltipElement.textContent = text;
+        document.body.appendChild(tooltipElement);
 
         const targetRect = target.getBoundingClientRect();
-        const tooltipRect = teamFormTooltip.getBoundingClientRect();
+        const tooltipRect = tooltipElement.getBoundingClientRect();
         const left = Math.max(12, Math.min(
             targetRect.left + targetRect.width / 2 - tooltipRect.width / 2,
             window.innerWidth - tooltipRect.width - 12
@@ -35,30 +35,30 @@
             ? targetRect.top - tooltipRect.height - 8
             : targetRect.bottom + 8;
 
-        teamFormTooltip.style.left = `${left}px`;
-        teamFormTooltip.style.top = `${top}px`;
+        tooltipElement.style.left = `${left}px`;
+        tooltipElement.style.top = `${top}px`;
     }
 
     document.addEventListener('pointerover', event => {
-        const target = event.target.closest('.team-form-result[data-tooltip]');
-        if (target) showTeamFormTooltip(target);
+        const target = event.target.closest('.team-form-result[data-tooltip], .rank-final-badge[data-tooltip]');
+        if (target) showTooltip(target);
     });
     document.addEventListener('pointerout', event => {
-        if (activeTeamFormTarget && !activeTeamFormTarget.contains(event.relatedTarget)) {
-            hideTeamFormTooltip();
+        if (activeTooltipTarget && !activeTooltipTarget.contains(event.relatedTarget)) {
+            hideTooltip();
         }
     });
     document.addEventListener('focusin', event => {
-        const target = event.target.closest('.team-form-result[data-tooltip]');
-        if (target) showTeamFormTooltip(target);
+        const target = event.target.closest('.team-form-result[data-tooltip], .rank-final-badge[data-tooltip]');
+        if (target) showTooltip(target);
     });
     document.addEventListener('focusout', event => {
-        if (activeTeamFormTarget && !activeTeamFormTarget.contains(event.relatedTarget)) {
-            hideTeamFormTooltip();
+        if (activeTooltipTarget && !activeTooltipTarget.contains(event.relatedTarget)) {
+            hideTooltip();
         }
     });
-    window.addEventListener('scroll', hideTeamFormTooltip, true);
-    window.addEventListener('resize', hideTeamFormTooltip);
+    window.addEventListener('scroll', hideTooltip, true);
+    window.addEventListener('resize', hideTooltip);
 
     // Vytvořit a zobrazit notifikaci
     function showVersionNotification(versionData, forceShow = false) {
