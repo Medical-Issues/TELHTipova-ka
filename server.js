@@ -165,7 +165,7 @@ app.use('/logoteamu', (req, res, next) => {
         if (fs.existsSync(fallbackPublic)) return res.sendFile(fallbackPublic);
         if (fs.existsSync(fallbackData)) return res.sendFile(fallbackData);
     }
-    return serveStoredLeagueLogo(req, res, next);
+    next();
 });
 
 // Security headers s plnou podporou pro Google Fonts i CDNs (povoluje style-src-elem i font-src)

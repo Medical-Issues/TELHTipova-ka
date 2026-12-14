@@ -6381,7 +6381,7 @@ router.get('/league-branding', requireAdmin, async (req, res) => {
             </div>
             <div class="branding-field">
                 <label for="league-logo">Logo ligy</label>
-                ${logo ? `<img class="branding-logo-preview" src="/logoteamu/${encodeURIComponent(logo)}" alt="Aktuální logo ligy">` : '<p class="branding-note">Logo zatím není nastavené.</p>'}
+                ${logo ? `<img class="branding-logo-preview" src="/images/${encodeURIComponent(logo)}" alt="Aktuální logo ligy">` : '<p class="branding-note">Logo zatím není nastavené.</p>'}
                 <input id="league-logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
                 <span class="branding-note">PNG, JPEG, WebP nebo GIF; maximálně 5 MB. Logo se upraví na vhodnou velikost.</span>
                 ${logo ? '<label class="branding-note"><input type="checkbox" name="removeLogo" value="on"> Odebrat aktuální logo</label>' : ''}
