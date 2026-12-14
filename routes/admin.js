@@ -6425,7 +6425,8 @@ router.post('/league-branding', requireAdmin, parseLeagueLogoUpload, async (req,
 
         const currentBranding = findLeagueBranding(brandings, league, season) || {};
         let logo = getLeagueLogoFilename(currentBranding.logo);
-        if (req.body.removeLogo === 'on') logo = '';
+        const removeLogo = req.body.removeLogo === 'on';
+        if (removeLogo) logo = '';
 
         if (req.file) {
             let imageBuffer;
@@ -6449,7 +6450,7 @@ router.post('/league-branding', requireAdmin, parseLeagueLogoUpload, async (req,
 
         const collection = await LeagueBrandings.getCollection();
         const brandingId = getLeagueBrandingKey(season, league);
-        await collection.updateOne({ _id: brandingId }, {
+        const update = {
             $set: {
                 season,
                 league,
@@ -6458,7 +6459,14 @@ router.post('/league-branding', requireAdmin, parseLeagueLogoUpload, async (req,
                 updatedAt: new Date(),
                 updatedBy: String(req.session.user || '')
             }
-        }, { upsert: true });
+        };
+        if (req.file) {
+            update.$set.logoData = await fs.promises.readFile(newLogoPath);
+            update.$set.logoContentType = 'image/png';
+        } else if (removeLogo) {
+            update.$unset = { logoData: '', logoContentType: '' };
+        }
+        await collection.updateOne({ _id: brandingId }, update, { upsert: true });
         brandingSaved = true;
 
         const previousLogo = getLeagueLogoFilename(currentBranding.logo);

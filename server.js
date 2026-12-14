@@ -18,7 +18,8 @@ const { router: securityRoutes } = require('./routes/security');
 const versionRoutes = require('./routes/version');
 const helmet = require('helmet');
 const mongoSanitize = require('express-mongo-sanitize');
-const { Users } = require('./utils/mongoDataAccess');
+const { Users, LeagueBrandings } = require('./utils/mongoDataAccess');
+const { createStoredLeagueLogoHandler } = require('./utils/leagueLogoStorage');
 const { checkAllTableTipsLockers, renderErrorHtml } = require('./utils/fileUtils');
 
 // MongoDB připojení a zálohování
@@ -93,6 +94,10 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.use('/css', express.static(path.join(__dirname, 'public', 'css')));
 app.use('/js', express.static(path.join(__dirname, 'public', 'js')));
 
+const serveStoredLeagueLogo = createStoredLeagueLogoHandler(filename =>
+    LeagueBrandings.findOne({ logo: filename })
+);
+
 // Google Search Console ověření
 app.get(/\/google.*\.html$/, (req, res) => {
     const fileName = req.path.replace(/^\//, '');
@@ -117,7 +122,7 @@ app.use('/images', (req, res, next) => {
     if (fs.existsSync(dataPath)) {
         return res.sendFile(dataPath);
     }
-    next();
+    return serveStoredLeagueLogo(req, res, next);
 });
 
 // Service Worker file

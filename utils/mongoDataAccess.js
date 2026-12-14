@@ -14,7 +14,9 @@ class MongoDataAccess {
     async findAll() {
         try {
             const collection = await this.getCollection();
-            const data = await collection.find({}).toArray();
+            const cursor = collection.find({});
+            if (this.collectionName === 'leagueBrandings') cursor.project({ logoData: 0 });
+            const data = await cursor.toArray();
             
             // Speciální případy pro různé datové typy
             if (this.collectionName === 'transferLeagues') {
@@ -59,7 +61,9 @@ class MongoDataAccess {
     async findMany(query = {}) {
         try {
             const collection = await this.getCollection();
-            const data = await collection.find(query).toArray();
+            const cursor = collection.find(query);
+            if (this.collectionName === 'leagueBrandings') cursor.project({ logoData: 0 });
+            const data = await cursor.toArray();
             
             // Stejná logika jako findAll
             if (this.collectionName === 'allowedLeagues' || this.collectionName === 'transferLeagues') {
