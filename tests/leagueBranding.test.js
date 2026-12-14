@@ -8,6 +8,7 @@ const {
     findLeagueBranding,
     getLeagueBrandingVariables,
     getLeagueLogoFilename,
+    getLeagueBrandingImageFilename,
     getConfiguredLeagueNames,
     getConfiguredSeasonNames,
     getConfiguredLeagueNamesForSeason
@@ -32,6 +33,15 @@ test('rejects invalid league color values', () => {
 test('accepts only generated league logo filenames', () => {
     assert.equal(getLeagueLogoFilename('league-0123456789abcdef01234567.png'), 'league-0123456789abcdef01234567.png');
     assert.equal(getLeagueLogoFilename('../logo.png'), '');
+});
+
+test('accepts safe gallery image filenames for league branding', () => {
+    assert.equal(getLeagueBrandingImageFilename('team-logo.webp'), 'team-logo.webp');
+    assert.equal(getLeagueBrandingImageFilename('logo týmu.png'), 'logo týmu.png');
+    assert.equal(getLeagueBrandingImageFilename('league-0123456789abcdef01234567.png'), 'league-0123456789abcdef01234567.png');
+    assert.equal(getLeagueBrandingImageFilename('../logo.png'), '');
+    assert.equal(getLeagueBrandingImageFilename('folder/logo.png'), '');
+    assert.equal(getLeagueBrandingImageFilename('.hidden.png'), '');
 });
 
 test('stores and selects league branding per season while retaining legacy defaults', () => {

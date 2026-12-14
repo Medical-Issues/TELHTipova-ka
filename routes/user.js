@@ -12,7 +12,7 @@ const { Users, Matches, TableTips, ChosenSeason, Players, Settings, Teams, Faq, 
 const { buildStatisticsBoard } = require('../utils/statisticsBoard');
 const { getStandingsCriteria, rankTeams } = require('../utils/standings');
 const {
-    getLeagueLogoFilename,
+    getLeagueBrandingImageFilename,
     findLeagueBranding,
     getLeagueBrandingStyle,
     getLeagueBrandingVariables
@@ -119,7 +119,7 @@ async function applyLeagueBrandingToContent(req, html) {
     const branding = findLeagueBranding(brandings, league, season);
     if (!branding) return html;
 
-    const logo = getLeagueLogoFilename(branding.logo);
+    const logo = getLeagueBrandingImageFilename(branding.logo);
     const safeLeague = escapeHtml(league);
     const safeSeason = escapeHtml(season);
     const logoHtml = logo
@@ -1778,7 +1778,7 @@ router.get('/history', requireLogin, async (req, res) => {
 
             for (const entry of leagues) {
                 const branding = findLeagueBranding(brandings, entry.liga, entry.season);
-                const logo = getLeagueLogoFilename(branding?.logo);
+                const logo = getLeagueBrandingImageFilename(branding?.logo);
                 const brandingAttributes = branding
                     ? 'data-league-branding="true"'
                     : '';
@@ -5781,7 +5781,7 @@ router.get("/statistics", requireLogin, async (req, res) => {
             .map(branding => ({
                 league: String(branding.league),
                 season: String(branding.season || ''),
-                logo: getLeagueLogoFilename(branding.logo),
+                logo: getLeagueBrandingImageFilename(branding.logo),
                 variables: getLeagueBrandingVariables(branding)
             }));
         const json = JSON.stringify(payload).replace(/</g, '\\u003c');

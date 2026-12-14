@@ -63,6 +63,12 @@ function getLeagueLogoFilename(filename) {
         : '';
 }
 
+function getLeagueBrandingImageFilename(filename) {
+    return typeof filename === 'string' && /^(?!\.)[^/\\\x00-\x1f\x7f]{1,200}\.(?:png|jpe?g|gif|webp)$/i.test(filename)
+        ? filename
+        : '';
+}
+
 function getConfiguredLeagueNames(leaguesBySeason) {
     if (!leaguesBySeason || typeof leaguesBySeason !== 'object') return [];
     return [...new Set(Object.values(leaguesBySeason).flatMap(season =>
@@ -100,6 +106,7 @@ module.exports = {
     getLeagueBrandingVariables,
     getLeagueBrandingStyle,
     getLeagueLogoFilename,
+    getLeagueBrandingImageFilename,
     getConfiguredLeagueNames,
     getConfiguredSeasonNames,
     getConfiguredLeagueNamesForSeason
