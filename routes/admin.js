@@ -1,6 +1,6 @@
 const fs = require("fs");
 const crypto = require("crypto");
-const { Users, Matches, Teams, Leagues, AllowedLeagues, ChosenSeason, Settings, TeamBonuses, LeagueStatus, TableTips, Playoff, PlayoffTemplates, TransferLeagues, Transfers, Tips, Players, Faq, TeamLinks, TeamLinkExclusions} = require('../utils/mongoDataAccess');
+const { Users, Matches, Teams, Leagues, AllowedLeagues, ChosenSeason, Settings, TeamBonuses, LeagueStatus, TableTips, Playoff, PlayoffTemplates, TransferLeagues, Transfers, Tips, Players, Faq, TeamLinks, TeamLinkExclusions, LeagueBrandings} = require('../utils/mongoDataAccess');
 const express = require("express");
 const router = express.Router();
 const path = require('path');
@@ -57,6 +57,38 @@ const {
     checkNewFileDuplicate,
     syncImageHashesToDatabase 
 } = require('../utils/imageUtils');
+const {
+    validateLeagueColors,
+    normalizeLeagueColors,
+    getLeagueLogoFilename,
+    findLeagueBranding,
+    getLeagueBrandingKey,
+    getConfiguredSeasonNames,
+    getConfiguredLeagueNamesForSeason
+} = require('../utils/leagueBranding');
+
+const leagueLogoUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+        const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+        const allowedExtensions = /\.(png|jpe?g|webp|gif)$/i;
+        if (!allowedTypes.has(file.mimetype) || !allowedExtensions.test(file.originalname)) {
+            return cb(new Error('Vyberte obrázek ve formátu PNG, JPEG, WebP nebo GIF.'));
+        }
+        cb(null, true);
+    }
+});
+
+function parseLeagueLogoUpload(req, res, next) {
+    leagueLogoUpload.single('logo')(req, res, error => {
+        if (error) {
+            const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+            return res.status(status).send(escapeHtml(error.message));
+        }
+        next();
+    });
+}
 router.post('/backup', requireAdmin, async (req, res) => {
     try {
         const csrfToken = req.headers['x-csrf-token'] || req.body._csrf;
@@ -391,6 +423,7 @@ router.get('/', requireAdmin, async (req, res) => {
           <a href="/admin/playoff" class="btn btn-primary">🏆 Playoff tabulky</a>
           <a href="/admin/playoff/templates" class="btn btn-secondary">📋 Playoff Templaty</a>
           <a href="/admin/leagues/manage" class="btn btn-secondary">⚙️ Správa lig</a>
+          <a href="/admin/league-branding" class="btn btn-secondary">🎨 Vzhled lig</a>
           <a href="/admin/standings" class="btn btn-secondary">⚖️ Pravidla pořadí a nasazení</a>
         </div>
       </div>
@@ -6265,6 +6298,186 @@ router.post('/settings/default-league', requireAdmin, async (req, res) => {
     }
 });
 
+router.get('/league-branding', requireAdmin, async (req, res) => {
+    try {
+        const [teams, brandings, leagues, chosenSeason] = await Promise.all([
+            Teams.findAll(),
+            LeagueBrandings.findAll(),
+            Leagues.findAll(),
+            ChosenSeason.findAll()
+        ]);
+        const seasonNames = getConfiguredSeasonNames(leagues, teams, brandings)
+            .sort((a, b) => b.localeCompare(a, undefined, { numeric: true, sensitivity: 'base' }));
+        const requestedSeason = String(req.query.season || '');
+        const selectedSeason = seasonNames.includes(requestedSeason)
+            ? requestedSeason
+            : (seasonNames.includes(String(chosenSeason || '')) ? String(chosenSeason) : (seasonNames[0] || ''));
+        const leagueNames = getConfiguredLeagueNamesForSeason(leagues, selectedSeason, teams, brandings)
+            .sort((a, b) => a.localeCompare(b, 'cs'));
+        const requestedLeague = String(req.query.league || '');
+        const selectedLeague = leagueNames.includes(requestedLeague) ? requestedLeague : (leagueNames[0] || '');
+        const branding = findLeagueBranding(brandings, selectedLeague, selectedSeason) || {};
+        const colors = normalizeLeagueColors(branding);
+        const logo = getLeagueLogoFilename(branding.logo);
+
+        res.send(`<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vzhled lig - administrace</title>
+    <link rel="stylesheet" href="/css/styles.css">
+    <link rel="icon" href="/images/logo.png">
+    <style>
+        .branding-page { max-width: 760px; margin: 30px auto; padding: 24px; }
+        .branding-page h1 { margin-top: 0; }
+        .branding-card { background: #1a1a2e; border: 1px solid #333; padding: 24px; margin-top: 20px; }
+        .branding-field { display: grid; gap: 8px; margin: 18px 0; }
+        .branding-field label { color: #ddd; font-weight: 600; }
+        .branding-field select, .branding-field input[type="file"] { max-width: 100%; padding: 10px; background: #111827; color: white; border: 1px solid #444; }
+        .branding-colors { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
+        .branding-field input[type="color"] { width: 100%; height: 44px; padding: 3px; background: #111827; border: 1px solid #444; }
+        .branding-logo-preview { width: 112px; height: 112px; object-fit: contain; background: #111827; border: 1px solid #444; padding: 8px; }
+        .branding-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
+        .branding-note { color: #aaa; font-size: 13px; }
+    </style>
+</head>
+<body class="usersite">
+    <main class="admin_site branding-page">
+        <p><a href="/admin" style="color: orangered;">← Zpět do adminu</a> · <a href="/admin/images/manage" style="color: #00d4ff;">Správce obrázků</a></p>
+        <h1>🎨 Vzhled lig</h1>
+        <p>Vzhled se ukládá pro konkrétní kombinaci ligy a sezóny a upravuje obsah uživatelských stránek včetně historie.</p>
+        ${seasonNames.length && leagueNames.length ? `
+        <form class="branding-card" method="GET" action="/admin/league-branding">
+            <div class="branding-field">
+                <label for="branding-season-select">Sezóna</label>
+                <select id="branding-season-select" name="season" onchange="this.form.submit()">
+                    ${seasonNames.map(season => `<option value="${escapeHtml(season)}" ${season === selectedSeason ? 'selected' : ''}>${escapeHtml(season)}</option>`).join('')}
+                </select>
+                <label for="branding-league-select">Liga</label>
+                <select id="branding-league-select" name="league" onchange="this.form.submit()">
+                    ${leagueNames.map(name => `<option value="${escapeHtml(name)}" ${name === selectedLeague ? 'selected' : ''}>${escapeHtml(name)}</option>`).join('')}
+                </select>
+            </div>
+        </form>
+        <form class="branding-card" method="POST" action="/admin/league-branding" enctype="multipart/form-data">
+            <input type="hidden" name="_csrf" value="${escapeHtml(req.session.csrfToken || '')}">
+            <input type="hidden" name="season" value="${escapeHtml(selectedSeason)}">
+            <input type="hidden" name="league" value="${escapeHtml(selectedLeague)}">
+            <h2>${escapeHtml(selectedLeague)} · ${escapeHtml(selectedSeason)}</h2>
+            <div class="branding-colors">
+                <div class="branding-field">
+                    <label for="primaryColor">Hlavní barva</label>
+                    <input id="primaryColor" name="primaryColor" type="color" value="${colors.primaryColor}" required>
+                </div>
+                <div class="branding-field">
+                    <label for="secondaryColor">Doplňková barva</label>
+                    <input id="secondaryColor" name="secondaryColor" type="color" value="${colors.secondaryColor}" required>
+                </div>
+                <div class="branding-field">
+                    <label for="accentColor">Barva zvýraznění</label>
+                    <input id="accentColor" name="accentColor" type="color" value="${colors.accentColor}" required>
+                </div>
+            </div>
+            <div class="branding-field">
+                <label for="league-logo">Logo ligy</label>
+                ${logo ? `<img class="branding-logo-preview" src="/images/${encodeURIComponent(logo)}" alt="Aktuální logo ligy">` : '<p class="branding-note">Logo zatím není nastavené.</p>'}
+                <input id="league-logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+                <span class="branding-note">PNG, JPEG, WebP nebo GIF; maximálně 5 MB. Logo se upraví na vhodnou velikost.</span>
+                ${logo ? '<label class="branding-note"><input type="checkbox" name="removeLogo" value="on"> Odebrat aktuální logo</label>' : ''}
+            </div>
+            <div class="branding-actions">
+                <button class="btn btn-primary" type="submit">Uložit vzhled ligy</button>
+                <a class="btn btn-secondary" href="/admin/images/manage">Správce obrázků</a>
+            </div>
+        </form>` : '<div class="branding-card"><p>Zatím nejsou vytvořené žádné ligy s týmy, jejichž vzhled lze upravit.</p></div>'}
+    </main>
+</body>
+</html>`);
+    } catch (error) {
+        console.error('Chyba při načítání vzhledu lig:', error);
+        res.status(500).send('Vzhled lig se nepodařilo načíst.');
+    }
+});
+
+router.post('/league-branding', requireAdmin, parseLeagueLogoUpload, async (req, res) => {
+    let newLogoPath = '';
+    let brandingSaved = false;
+    try {
+        if (!req.body._csrf || req.body._csrf !== req.session.csrfToken) {
+            return res.status(403).send('Neplatný CSRF token');
+        }
+
+        const season = String(req.body.season || '').trim();
+        const league = String(req.body.league || '').trim();
+        const colors = validateLeagueColors(req.body);
+        if (!season || season.length > 100 || !league || league.length > 100 || !colors) {
+            return res.status(400).send('Vyberte platnou sezónu a ligu a zadejte barvy ve formátu #RRGGBB.');
+        }
+
+        const [teams, brandings, leagues] = await Promise.all([
+            Teams.findAll(),
+            LeagueBrandings.findAll(),
+            Leagues.findAll()
+        ]);
+        const leagueExists = getConfiguredLeagueNamesForSeason(leagues, season, teams, brandings).includes(league);
+        if (!leagueExists) return res.status(400).send('Vybraná liga nebyla nalezena pro tuto sezónu.');
+
+        const currentBranding = findLeagueBranding(brandings, league, season) || {};
+        let logo = getLeagueLogoFilename(currentBranding.logo);
+        if (req.body.removeLogo === 'on') logo = '';
+
+        if (req.file) {
+            let imageBuffer;
+            try {
+                imageBuffer = await require('sharp')(req.file.buffer, { limitInputPixels: 40000000 })
+                    .rotate()
+                    .resize(512, 512, { fit: 'inside', withoutEnlargement: true })
+                    .png()
+                    .toBuffer();
+            } catch (imageError) {
+                return res.status(400).send('Soubor není platný obrázek nebo jej nelze zpracovat.');
+            }
+
+            const filename = `league-${crypto.randomBytes(12).toString('hex')}.png`;
+            const imagesDir = path.resolve(__dirname, '..', 'data', 'images');
+            await fs.promises.mkdir(imagesDir, { recursive: true });
+            newLogoPath = path.join(imagesDir, filename);
+            await fs.promises.writeFile(newLogoPath, imageBuffer, { flag: 'wx' });
+            logo = filename;
+        }
+
+        const collection = await LeagueBrandings.getCollection();
+        const brandingId = getLeagueBrandingKey(season, league);
+        await collection.updateOne({ _id: brandingId }, {
+            $set: {
+                season,
+                league,
+                ...colors,
+                logo,
+                updatedAt: new Date(),
+                updatedBy: String(req.session.user || '')
+            }
+        }, { upsert: true });
+        brandingSaved = true;
+
+        const previousLogo = getLeagueLogoFilename(currentBranding.logo);
+        if (previousLogo && previousLogo !== logo) {
+            const stillUsed = await collection.countDocuments({ logo: previousLogo });
+            if (stillUsed === 0) {
+                await fs.promises.unlink(path.join(__dirname, '..', 'data', 'images', previousLogo)).catch(() => {});
+            }
+        }
+
+        await logAdminAction(req.session.user, 'LEAGUE_BRANDING_UPDATE', `Upraven vzhled ligy ${league} pro sezónu ${season}`, 'leagueBrandings', brandingId, req);
+        res.redirect(`/admin/league-branding?season=${encodeURIComponent(season)}&league=${encodeURIComponent(league)}`);
+    } catch (error) {
+        if (newLogoPath && !brandingSaved) await fs.promises.unlink(newLogoPath).catch(() => {});
+        console.error('Chyba při ukládání vzhledu lig:', error);
+        res.status(500).send('Vzhled ligy se nepodařilo uložit.');
+    }
+});
+
 router.get('/images/manage', requireAdmin, async (req, res) => {
     const imagesDir = path.join(__dirname, '..', 'data', 'images');
     const teams = await Teams.findAll();
@@ -6469,7 +6682,10 @@ router.get('/images/manage', requireAdmin, async (req, res) => {
             <div class="gallery-header">
                 <div>
                     <h1>🖼️ Galerie obrázků</h1>
-                    <p><a href="/admin" style="color: orangered;">← Zpět do adminu</a></p>
+                    <p>
+                        <a href="/admin" style="color: orangered;">← Zpět do adminu</a>
+                        · <a href="/admin/league-branding" style="color: #00d4ff;">🎨 Customizace lig</a>
+                    </p>
                 </div>
                 <div class="gallery-stats">
                     <div class="stat-box">

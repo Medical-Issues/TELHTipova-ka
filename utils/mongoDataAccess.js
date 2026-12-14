@@ -268,6 +268,7 @@ const AuditLogs = new MongoDataAccess('auditLogs');
 const Faq = new MongoDataAccess('faq');
 const TeamLinks = new MongoDataAccess('teamLinks');
 const TeamLinkExclusions = new MongoDataAccess('teamLinkExclusions');
+const LeagueBrandings = new MongoDataAccess('leagueBrandings');
 
 module.exports = {
     Users,
@@ -289,5 +290,6 @@ module.exports = {
     AuditLogs,
     Faq,
     TeamLinks,
-    TeamLinkExclusions
+    TeamLinkExclusions,
+    LeagueBrandings
 };

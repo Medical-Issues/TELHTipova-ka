@@ -8,9 +8,15 @@ const {
     getLeagueStatusData, getTableTipsData, checkAndApplyTableTipsLockers,
     generateTimeWidget, getAllowedLeagues, createMatchImage, logUserAction, renderErrorHtml
 } = require("../utils/fileUtils");
-const { Users, Matches, TableTips, ChosenSeason, Players, Settings, Teams, Faq, TeamLinks} = require('../utils/mongoDataAccess');
+const { Users, Matches, TableTips, ChosenSeason, Players, Settings, Teams, Faq, TeamLinks, LeagueBrandings} = require('../utils/mongoDataAccess');
 const { buildStatisticsBoard } = require('../utils/statisticsBoard');
 const { getStandingsCriteria, rankTeams } = require('../utils/standings');
+const {
+    getLeagueLogoFilename,
+    findLeagueBranding,
+    getLeagueBrandingStyle,
+    getLeagueBrandingVariables
+} = require('../utils/leagueBranding');
 const escapeHtml = require('escape-html');
 
 function isTransferEnabledForSeason(transferLeagues, season, leagueName) {
@@ -83,6 +89,74 @@ router.use((req, res, next) => {
             if (err) console.error('Chyba při ukládání session:', err);
         });
     }
+    next();
+});
+
+async function applyLeagueBrandingToContent(req, html) {
+    if (req.path === '/history' || req.path === '/statistics') return html;
+
+    let season = req.query.season;
+    let league = req.query.liga;
+    if (req.path === '/image-exporter') {
+        if (req.query.exporterSeason && req.query.exporterSeason !== 'all') season = req.query.exporterSeason;
+        if (req.query.exporterLiga && req.query.exporterLiga !== 'all') league = req.query.exporterLiga;
+    }
+
+    if (!season || typeof season !== 'string') season = await ChosenSeason.findAll();
+    if (!league || typeof league !== 'string') {
+        const [settings, allowedLeagues] = await Promise.all([
+            Settings.findAll(),
+            getAllowedLeagues(season)
+        ]);
+        const defaultLeague = settings?.defaultLeague?.[season];
+        league = defaultLeague && allowedLeagues.includes(defaultLeague)
+            ? defaultLeague
+            : (allowedLeagues[0] || '');
+    }
+    if (!season || !league) return html;
+
+    const brandings = await LeagueBrandings.findAll();
+    const branding = findLeagueBranding(brandings, league, season);
+    if (!branding) return html;
+
+    const logo = getLeagueLogoFilename(branding.logo);
+    const safeLeague = escapeHtml(league);
+    const safeSeason = escapeHtml(season);
+    const logoHtml = logo
+        ? `<img src="/images/${encodeURIComponent(logo)}" alt="" class="league-branding-content-logo">`
+        : '';
+    const contentBrand = `<div class="league-branding-content">${logoHtml}<span>${safeLeague}</span><small>Sezóna ${safeSeason}</small></div>`;
+    const addBranding = (openingTag, attributes) => {
+        let themedTag = openingTag.replace(/>$/, ` ${attributes}>`);
+        const styleAttribute = themedTag.match(/\sstyle=(["'])([\s\S]*?)\1/i);
+        if (styleAttribute) {
+            themedTag = themedTag.replace(styleAttribute[0], ` style="${styleAttribute[2]}; ${getLeagueBrandingStyle(branding)}"`);
+        } else {
+            themedTag = themedTag.replace(/>$/, ` style="${getLeagueBrandingStyle(branding)}">`);
+        }
+        return themedTag;
+    };
+    return html
+        .replace(/<html\b[^>]*>/i, openingTag => addBranding(openingTag, 'data-league-branding="true"'))
+        .replace(/<body\b[^>]*>/i, openingTag => addBranding(openingTag, 'data-league-branding="true"'))
+        .replace(/<main\b[^>]*>/i, openingTag => `${addBranding(openingTag, `data-league-branding="true" data-league-name="${safeLeague}" data-league-season="${safeSeason}"`)}${contentBrand}`);
+}
+
+router.use((req, res, next) => {
+    const send = res.send;
+    res.send = function sendWithLeagueBranding(body) {
+        if (typeof body !== 'string' || !body.includes('<body class="usersite">')) {
+            return send.call(this, body);
+        }
+
+        applyLeagueBrandingToContent(req, body)
+            .then(html => send.call(this, html))
+            .catch(error => {
+                console.error('Chyba při aplikaci vzhledu lig na obsah:', error);
+                send.call(this, body);
+            });
+        return this;
+    };
     next();
 });
 
@@ -1594,10 +1668,11 @@ router.get('/history', requireLogin, async (req, res) => {
     try {
         const { TransferLeagues, Leagues, Matches } = require('../utils/mongoDataAccess');
 
-        const [allSeasonData, matches, transferLeaguesData] = await Promise.all([
+        const [allSeasonData, matches, transferLeaguesData, brandings] = await Promise.all([
             Leagues.findAll().catch(err => { console.error('Chyba načtení Leagues:', err); return {}; }),
             Matches.findAll().catch(err => { console.error('Chyba načtení Matches:', err); return []; }),
-            TransferLeagues.findAll().catch(err => { console.error('Chyba načtení TransferLeagues:', err); return {}; })
+            TransferLeagues.findAll().catch(err => { console.error('Chyba načtení TransferLeagues:', err); return {}; }),
+            LeagueBrandings.findAll().catch(err => { console.error('Chyba načtení LeagueBrandings:', err); return []; })
         ]);
 
         const isTransferEnabled = (season, leagueName) => {
@@ -1702,11 +1777,18 @@ router.get('/history', requireLogin, async (req, res) => {
             `;
 
             for (const entry of leagues) {
+                const branding = findLeagueBranding(brandings, entry.liga, entry.season);
+                const logo = getLeagueLogoFilename(branding?.logo);
+                const brandingAttributes = branding
+                    ? 'data-league-branding="true"'
+                    : '';
+                const safeLeague = escapeHtml(entry.liga);
+                const safeSeason = escapeHtml(entry.season);
                 html += `
-                    <div class="league-card" style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 18px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; box-shadow: var(--shadow-card);">
+                    <div class="league-card" ${brandingAttributes} style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 18px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; box-shadow: var(--shadow-card); ${branding ? getLeagueBrandingStyle(branding) : ''}">
                         <div class="league-card-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-subtle); padding-bottom: 10px;">
-                            <span class="league-name" style="font-size: 16px; font-weight: 800; color: #fff;">${entry.liga}</span>
-                            <span class="league-badge" style="font-size: 11px; font-weight: 700; color: var(--primary); background: var(--primary-subtle); padding: 2px 8px; border-radius: var(--radius-full);">${entry.season}</span>
+                            <span class="league-name" style="font-size: 16px; font-weight: 800; color: #fff;">${logo ? `<img class="league-card-brand-logo" src="/images/${encodeURIComponent(logo)}" alt="">` : ''}${safeLeague}</span>
+                            <span class="league-badge" style="font-size: 11px; font-weight: 700; color: var(--primary); background: var(--primary-subtle); padding: 2px 8px; border-radius: var(--radius-full);">${safeSeason}</span>
                         </div>
                         
                         <div class="league-stats" style="display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--text-muted);">
@@ -5693,6 +5775,15 @@ router.get("/statistics", requireLogin, async (req, res) => {
             return res.json(payload);
         }
 
+        const leagueBrandings = await LeagueBrandings.findAll().catch(() => []);
+        payload.leagueBrandings = (Array.isArray(leagueBrandings) ? leagueBrandings : [])
+            .filter(branding => branding?.league)
+            .map(branding => ({
+                league: String(branding.league),
+                season: String(branding.season || ''),
+                logo: getLeagueLogoFilename(branding.logo),
+                variables: getLeagueBrandingVariables(branding)
+            }));
         const json = JSON.stringify(payload).replace(/</g, '\\u003c');
         const header = await renderUserHeader({
             username,

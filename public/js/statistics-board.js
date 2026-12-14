@@ -1240,6 +1240,49 @@ function banner() {
     return '';
 }
 
+function syncLeagueBranding() {
+    const main = document.querySelector('.stb-page');
+    if (!main) return;
+    const page = document.documentElement;
+    const body = document.body;
+
+    const branding = state.league === 'all'
+        ? null
+        : (DATA.leagueBrandings || []).find(item => item.league === state.league && item.season === state.season) ||
+            (DATA.leagueBrandings || []).find(item => item.league === state.league && !item.season);
+    const badge = document.getElementById('stb-branding');
+    if (!branding) {
+        main.removeAttribute('data-league-branding');
+        page.removeAttribute('data-league-branding');
+        body.removeAttribute('data-league-branding');
+        ['--league-primary', '--league-secondary', '--league-accent', '--primary-glow', '--primary-subtle', '--border-hover']
+            .forEach(property => {
+                main.style.removeProperty(property);
+                page.style.removeProperty(property);
+                body.style.removeProperty(property);
+            });
+        if (badge) badge.remove();
+        return;
+    }
+
+    main.dataset.leagueBranding = 'true';
+    page.dataset.leagueBranding = 'true';
+    body.dataset.leagueBranding = 'true';
+    Object.entries(branding.variables || {}).forEach(([property, value]) => {
+        main.style.setProperty(property, value);
+        page.style.setProperty(property, value);
+        body.style.setProperty(property, value);
+    });
+    const contentBadge = badge || document.createElement('div');
+    contentBadge.id = 'stb-branding';
+    contentBadge.className = 'league-branding-content';
+    const logo = branding.logo
+        ? `<img src="/images/${encodeURIComponent(branding.logo)}" alt="" class="league-branding-content-logo">`
+        : '';
+    contentBadge.innerHTML = `${logo}<span>${esc(branding.league)}</span><small>Sezóna ${esc(state.season)}</small>`;
+    if (!badge) main.prepend(contentBadge);
+}
+
 function render() {
     try {
         state.user = DATA.viewer;
@@ -1248,6 +1291,7 @@ function render() {
         const tips = scopeTips();
         const rows = standings(tips);
         const boards = matchBoards(tips);
+        syncLeagueBranding();
         renderNav(rows);
         renderFilters();
         const view = {
