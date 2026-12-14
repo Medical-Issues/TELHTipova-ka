@@ -123,7 +123,7 @@ async function applyLeagueBrandingToContent(req, html) {
     const safeLeague = escapeHtml(league);
     const safeSeason = escapeHtml(season);
     const logoHtml = logo
-        ? `<img src="/images/${encodeURIComponent(logo)}" alt="" class="league-branding-content-logo">`
+        ? `<img src="/logoteamu/${encodeURIComponent(logo)}" alt="" class="league-branding-content-logo">`
         : '';
     const contentBrand = `<div class="league-branding-content">${logoHtml}<span>${safeLeague}</span><small>Sezóna ${safeSeason}</small></div>`;
     const addBranding = (openingTag, attributes) => {
@@ -1787,7 +1787,7 @@ router.get('/history', requireLogin, async (req, res) => {
                 html += `
                     <div class="league-card" ${brandingAttributes} style="background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); padding: 18px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; box-shadow: var(--shadow-card); ${branding ? getLeagueBrandingStyle(branding) : ''}">
                         <div class="league-card-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-subtle); padding-bottom: 10px;">
-                            <span class="league-name" style="font-size: 16px; font-weight: 800; color: #fff;">${logo ? `<img class="league-card-brand-logo" src="/images/${encodeURIComponent(logo)}" alt="">` : ''}${safeLeague}</span>
+                            <span class="league-name" style="font-size: 16px; font-weight: 800; color: #fff;">${logo ? `<img class="league-card-brand-logo" src="/logoteamu/${encodeURIComponent(logo)}" alt="">` : ''}${safeLeague}</span>
                             <span class="league-badge" style="font-size: 11px; font-weight: 700; color: var(--primary); background: var(--primary-subtle); padding: 2px 8px; border-radius: var(--radius-full);">${safeSeason}</span>
                         </div>
                         

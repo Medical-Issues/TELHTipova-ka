@@ -1277,7 +1277,7 @@ function syncLeagueBranding() {
     contentBadge.id = 'stb-branding';
     contentBadge.className = 'league-branding-content';
     const logo = branding.logo
-        ? `<img src="/images/${encodeURIComponent(branding.logo)}" alt="" class="league-branding-content-logo">`
+        ? `<img src="/logoteamu/${encodeURIComponent(branding.logo)}" alt="" class="league-branding-content-logo">`
         : '';
     contentBadge.innerHTML = `${logo}<span>${esc(branding.league)}</span><small>Sezóna ${esc(state.season)}</small>`;
     if (!badge) main.prepend(contentBadge);
