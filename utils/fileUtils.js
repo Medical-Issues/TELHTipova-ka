@@ -1720,6 +1720,13 @@ async function generateLeftPanel(data, isHistory = false) {
 
     const lockedTeamIds = new Set();
     const formatStat = value => value == null ? '—' : value;
+    const escapeHtmlAttribute = value => String(value).replace(/[&<>"']/g, character => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    })[character]);
 
     let html = `
     <section class="stats-container">
@@ -1748,16 +1755,21 @@ async function generateLeftPanel(data, isHistory = false) {
                Kaskádová (Minimální meta)
             </a>
         </div>
+        <div class="team-stats-controls" data-team-stats-controls data-season="${escapeHtmlAttribute(selectedSeason)}" data-league="${escapeHtmlAttribute(selectedLiga)}">
+            <div class="team-stats-scope" role="group" aria-label="Rozsah týmových statistik">
+                <button type="button" class="active" data-team-scope="all" aria-pressed="true">Celkem</button>
+                <button type="button" data-team-scope="home" aria-pressed="false">Doma</button>
+                <button type="button" data-team-scope="away" aria-pressed="false">Venku</button>
+            </div>
+            <label class="team-stats-search">
+                <span class="sr-only">Hledat tým</span>
+                <input type="search" data-team-search placeholder="Hledat tým…" autocomplete="off">
+            </label>
+            <span class="team-stats-feedback" data-team-feedback aria-live="polite"></span>
+        </div>
     `;
 
     const crossGroupTeams = [];
-    const escapeHtmlAttribute = value => String(value).replace(/[&<>"']/g, character => ({
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        '"': '&quot;',
-        "'": '&#39;'
-    })[character]);
     const getRecentTeamForm = (team) => (matches || [])
         .filter(match => {
             const result = match.result;
@@ -1841,24 +1853,24 @@ async function generateLeftPanel(data, isHistory = false) {
         }
 
         html += `
-        <table class="points-table standings-table">
+        <table class="points-table standings-table team-stats-table" data-team-stats-table data-team-group="${escapeHtmlAttribute(leagueObj?.isMultigroup ? group : 'default')}">
         <colgroup>
-            <col style="width: 7%">
-            <col style="width: 41%">
-            <col style="width: 11%">
-            <col style="width: 9%">
-            <col style="width: 7%">
-            <col style="width: 3.5%">
-            <col style="width: 3.5%">
-            <col style="width: 3.5%">
-            <col style="width: 3.5%">
-            <col style="width: 3.5%">
-            <col style="width: 3.5%">
-            <col style="width: 3.5%">
+            <col style="width: 7%"><col style="width: 42%"><col style="width: 10%">
+            <col style="width: 10%"><col style="width: 8%"><col style="width: 7%">
+            <col style="width: 7%"><col style="width: 9%">
         </colgroup>
         <thead>
-        <tr><th scope="col" id="points-table-header" colspan="12"><h2>Týmy - ${selectedLiga} ${selectedSeason} Základní část ${leagueObj?.isMultigroup ? `(Skupina ${group})` : ''}</h2></th></tr>
-        <tr id="points-table-second-header"><th class="position">Místo</th><th style="text-align: left; padding-left: 25px">Tým ${!isRegularSeasonFinished && ((leagueObj?.quarterfinal > 0) || (leagueObj?.playin > 0)) ? '<span class="prob-info-icon" title="Procenta = šance na postup (Monte Carlo simulace 10 000 iterací)">ℹ️</span>' : ''}</th><th class="points">Body</th><th>Skóre</th><th>Rozdíl</th><th>Z</th><th>V ZD</th><th>P ZD</th><th>V OT</th><th>P OT</th><th>V SN</th><th>P SN</th></tr>
+        <tr><th scope="col" id="points-table-header" colspan="8"><h2>Týmy - ${selectedLiga} ${selectedSeason} Základní část ${leagueObj?.isMultigroup ? `(Skupina ${group})` : ''}</h2></th></tr>
+        <tr id="points-table-second-header">
+            <th class="position"><button type="button" data-team-sort="position" aria-label="Řadit podle pořadí">Místo<span class="team-sort-indicator" aria-hidden="true"></span></button></th>
+            <th style="text-align: left; padding-left: 25px">Tým ${!isRegularSeasonFinished && ((leagueObj?.quarterfinal > 0) || (leagueObj?.playin > 0)) ? '<span class="prob-info-icon" title="Procenta = šance na postup (Monte Carlo simulace 10 000 iterací)">ℹ️</span>' : ''}</th>
+            <th class="points"><button type="button" data-team-sort="points" aria-label="Řadit podle bodů">Body<span class="team-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button type="button" data-team-sort="gf" aria-label="Řadit podle vstřelených gólů">Skóre<span class="team-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button type="button" data-team-sort="goalDiff" aria-label="Řadit podle rozdílu skóre">Rozdíl<span class="team-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button type="button" data-team-sort="matchesPlayed" aria-label="Řadit podle počtu zápasů">Z<span class="team-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button type="button" data-team-sort="wins" aria-label="Řadit podle výher">V-P<span class="team-sort-indicator" aria-hidden="true"></span></button></th>
+            <th><button type="button" data-team-sort="winRate" aria-label="Řadit podle úspěšnosti">Úsp.<span class="team-sort-indicator" aria-hidden="true"></span></button></th>
+        </tr>
         </thead>
         <tbody>`;
 
@@ -1906,6 +1918,16 @@ async function generateLeftPanel(data, isHistory = false) {
             const teamStats = scores[team.id] || { gf: 0, ga: 0 };
             const goalDiff = teamStats.gf - teamStats.ga;
             const teamLogoUrl = team.logo ? `/logoteamu/${team.logo}` : '';
+            const overallWins = stats.overallWins ?? null;
+            const overallLosses = stats.overallLosses ?? null;
+            const winRate = played > 0 && overallWins !== null && !(stats.manualGames > 0)
+                ? Number(((overallWins / played) * 100).toFixed(1))
+                : null;
+            const overallRecord = overallWins === null || overallLosses === null
+                ? '—'
+                : `${overallWins}-${overallLosses}`;
+            const safeTeamId = escapeHtmlAttribute(team.id);
+            const safeTeamName = escapeHtmlAttribute(team.name);
 
             const recentForm = getRecentTeamForm(team);
 
@@ -1961,16 +1983,16 @@ async function generateLeftPanel(data, isHistory = false) {
                     : `style="background: linear-gradient(to right, ${qfColor} ${qfProb}%, transparent ${qfProb}%);"`;
             }
 
-            html += `<tr class="${rowClass} zone-prob-row" ${rowStyle}>
+            html += `<tr class="${rowClass} zone-prob-row" data-team-stats-row data-team-id="${safeTeamId}" data-team-name="${safeTeamName}" data-original-position="${index + 1}" data-stat-position="${index + 1}" data-stat-points="${myPoints}" data-stat-gf="${teamStats.gf}" data-stat-goal-diff="${goalDiff}" data-stat-matches-played="${played}" data-stat-wins="${overallWins ?? ''}" data-stat-win-rate="${winRate ?? ''}" ${rowStyle}>
                 <td class="rank-cell ${rankClass}">
-                    <span class="rank-badge">${index + 1}.</span>
+                    <span class="rank-badge" data-team-stat-cell="position">${index + 1}.</span>
                     ${rankPresentation.finalRank ? `<span class="rank-final-badge" data-tooltip="${escapeHtmlAttribute(rankPresentation.label)}" aria-label="${escapeHtmlAttribute(rankPresentation.label)}" tabindex="0">🔒 ${rankPresentation.finalRank < index + 1 ? '↑' : '↓'} ${rankPresentation.finalRank}.</span>` : ''}
                 </td>
                 <td>
                     <div class="team-cell">
                         ${teamLogoUrl ? `<img src="${teamLogoUrl}" alt="" class="team-logo-small">` : ''}
                         <div class="team-cell-content">
-                            <div class="team-cell-main"><span class="team-name">${team.name}</span>${zoneProbHtml}</div>
+                            <div class="team-cell-main"><button type="button" class="team-name team-stats-open" data-team-id="${safeTeamId}" aria-label="Zobrazit statistiky týmu ${safeTeamName}">${safeTeamName}</button>${zoneProbHtml}</div>
                             ${recentForm.length ? `
                                 <div class="team-recent-form" aria-label="Forma: posledních ${recentForm.length} zápasů">
                                     <div class="team-recent-form-results">
@@ -1982,16 +2004,12 @@ async function generateLeftPanel(data, isHistory = false) {
                         </div>
                     </div>
                 </td>
-                <td class="points numbers"><span class="points-pill">${myPoints}</span></td>
-                <td class="numbers">${teamStats.gf}:${teamStats.ga}</td>
-                <td class="numbers">${goalDiff > 0 ? '+' + goalDiff : goalDiff}</td>
-                <td class="numbers">${played}</td>
-                <td class="numbers">${formatStat(stats.regulationWins ?? stats.wins)}</td>
-                <td class="numbers">${formatStat(stats.regulationLosses ?? stats.losses)}</td>
-                <td class="numbers">${formatStat(stats.overtimeWins ?? stats.otWins)}</td>
-                <td class="numbers">${formatStat(stats.overtimeLosses ?? stats.otLosses)}</td>
-                <td class="numbers">${formatStat(stats.shootoutWins ?? stats.soWins)}</td>
-                <td class="numbers">${formatStat(stats.shootoutLosses ?? stats.soLosses)}</td>
+                <td class="points numbers" data-team-stat-cell="points"><span class="points-pill">${myPoints}</span></td>
+                <td class="numbers" data-team-stat-cell="score">${teamStats.gf}:${teamStats.ga}</td>
+                <td class="numbers" data-team-stat-cell="goalDiff">${goalDiff > 0 ? '+' + goalDiff : goalDiff}</td>
+                <td class="numbers" data-team-stat-cell="matchesPlayed">${played}</td>
+                <td class="numbers" data-team-stat-cell="wins" title="Výhry – prohry">${overallRecord}</td>
+                <td class="numbers" data-team-stat-cell="winRate">${winRate === null ? '—' : `${winRate}%`}</td>
             </tr>`;
         });
         html += `</tbody></table><br>`;
@@ -2183,7 +2201,23 @@ async function generateLeftPanel(data, isHistory = false) {
     html += await generateStatsHtml(username, currentUserStats, userStats);
 
     html += `
-    </div> </section> `;
+        <dialog class="team-stats-dialog" data-team-stats-dialog aria-labelledby="team-stats-title">
+            <div class="team-stats-dialog-header">
+                <div>
+                    <p class="team-stats-kicker">TÝMOVÉ STATISTIKY</p>
+                    <h2 id="team-stats-title" data-team-dialog-title>Detail týmu</h2>
+                </div>
+                <button type="button" class="team-stats-close" data-team-dialog-close aria-label="Zavřít detail týmu">×</button>
+            </div>
+            <div class="team-stats-dialog-body">
+                <p class="team-stats-loading" data-team-dialog-loading role="status">Načítám statistiky týmu…</p>
+                <p class="team-stats-error" data-team-dialog-error role="alert" hidden></p>
+                <div data-team-dialog-content hidden></div>
+            </div>
+        </dialog>
+        </div> </section>
+        <script src="/js/team-stats.js" defer></script>
+    `;
 
     return html;
 }

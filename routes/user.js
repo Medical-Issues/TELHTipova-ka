@@ -8,10 +8,11 @@ const {
     getLeagueStatusData, getTableTipsData, checkAndApplyTableTipsLockers,
     generateTimeWidget, getAllowedLeagues, createMatchImage, logUserAction, renderErrorHtml
 } = require("../utils/fileUtils");
-const { Users, Matches, TableTips, ChosenSeason, Players, Settings, Teams, Faq, TeamLinks, LeagueBrandings} = require('../utils/mongoDataAccess');
+const { Users, Matches, TableTips, ChosenSeason, Players, Settings, Teams, Faq, TeamLinks, TeamLinkExclusions, LeagueBrandings, TeamBonuses, Leagues, LeagueStatus} = require('../utils/mongoDataAccess');
 const { buildStatisticsBoard } = require('../utils/statisticsBoard');
 const { getStandingsCriteria, rankTeams } = require('../utils/standings');
 const { calculateTeamMatchStats } = require('../utils/teamMatchStats');
+const { buildTeamStatisticsOverview, buildTeamStatisticsDetail } = require('../utils/teamStatistics');
 const { formatMatchScore, getMatchDecisionLabel, serializePlayedMatch } = require('../utils/matchDecision');
 const {
     getLeagueBrandingImageFilename,
@@ -34,6 +35,90 @@ function isTransferEnabledForSeason(transferLeagues, season, leagueName) {
         return seasonLeagues[leagueName] === true;
     }
     return false;
+}
+
+function buildTeamStandingsPositions(teams, matches, season, liga, leagueObj, bonusesBySeason, statusData) {
+    const calculated = calculateTeamMatchStats(matches, teams, { season, liga });
+    const leagueBonuses = bonusesBySeason?.[season]?.[liga] || {};
+    const scoredTeams = teams.map(team => {
+        const stats = calculated[String(team.id)] || {};
+        let bonus = leagueBonuses[team.id] ?? leagueBonuses[String(team.id)] ?? {};
+        if (typeof bonus === 'number') bonus = { points: bonus };
+        const previousStats = team.stats?.[season] || {};
+        const teamStats = {
+            ...previousStats,
+            ...stats,
+            points: (stats.points || 0) + (Number(bonus.points) || 0),
+            gf: (stats.gf || 0) + (Number(bonus.gf) || 0),
+            ga: (stats.ga || 0) + (Number(bonus.ga) || 0),
+            tiebreaker: Number(bonus.tiebreaker ?? previousStats.tiebreaker) || 0
+        };
+        return { ...team, stats: { ...(team.stats || {}), [season]: teamStats } };
+    });
+    const scores = Object.fromEntries(scoredTeams.map(team => [String(team.id), {
+        gf: team.stats[season].gf,
+        ga: team.stats[season].ga
+    }]));
+    const groups = new Map();
+    scoredTeams.forEach(team => {
+        const group = leagueObj?.isMultigroup ? String(team.group || 1) : 'default';
+        if (!groups.has(group)) groups.set(group, []);
+        groups.get(group).push(team);
+    });
+
+    const positions = new Map();
+    for (const group of groups.values()) {
+        let criteria;
+        try {
+            const stage = statusData?.[season]?.[liga]?.regularSeasonFinished ? 'group' : 'groupInProgress';
+            criteria = getStandingsCriteria(leagueObj || {}, stage);
+        } catch (error) {
+            criteria = getStandingsCriteria({}, 'group');
+        }
+        const ranked = rankTeams(group, { season, matches, liga, scores, criteria });
+        ranked.forEach((team, index) => positions.set(String(team.id), index + 1));
+    }
+    return positions;
+}
+
+async function getTeamStatisticsContext(req) {
+    const seasonParam = req.query.season;
+    const leagueParam = req.query.league ?? req.query.liga;
+    if ((seasonParam !== undefined && typeof seasonParam !== 'string') ||
+        (leagueParam !== undefined && typeof leagueParam !== 'string')) {
+        return { error: 'Vyberte platnou sezónu a ligu.' };
+    }
+    if ((seasonParam !== undefined && (!seasonParam.trim() || seasonParam.length > 100)) ||
+        (leagueParam !== undefined && (!leagueParam.trim() || leagueParam.length > 100))) {
+        return { error: 'Vyberte platnou sezónu a ligu.' };
+    }
+
+    const chosenSeason = await ChosenSeason.findAll();
+    const season = String((seasonParam || chosenSeason || '')).trim();
+    if (!season || season.length > 100) return { error: 'Vyberte platnou sezónu a ligu.' };
+
+    const [allowedLeagues, settings] = await Promise.all([
+        getAllowedLeagues(season),
+        Settings.findAll()
+    ]);
+    const defaultLeague = settings?.defaultLeague?.[season] || allowedLeagues[0] || '';
+    const liga = String((leagueParam || defaultLeague)).trim();
+    if (!liga || liga.length > 100) return { error: 'Vyberte platnou sezónu a ligu.' };
+
+    const [allTeams, matches, leaguesData, bonusesBySeason, statusData] = await Promise.all([
+        Teams.findMany({ season, liga }),
+        Matches.findMany({ season, liga }),
+        Leagues.findAll(),
+        TeamBonuses.findAll(),
+        LeagueStatus.findAll()
+    ]);
+    const leagueObj = (leaguesData?.[season]?.leagues || []).find(item => String(item?.name ?? item) === liga) || null;
+    if (!allowedLeagues.includes(liga) && !leagueObj && !allTeams.length && !matches.length) {
+        return { error: 'Vyberte platnou sezónu a ligu.' };
+    }
+
+    const teams = (Array.isArray(allTeams) ? allTeams : []).filter(team => team.active === true);
+    return { season, liga, teams, matches: Array.isArray(matches) ? matches : [], leagueObj, bonusesBySeason, statusData };
 }
 
 function toPragueDateTime(value) {
@@ -5885,6 +5970,72 @@ ${header}
     } catch (error) {
         console.error('Chyba při načítání statistik:', error);
         res.status(500).send('Statistiky se teď nechtějí spočítat, server dostal křeč do lýtka.');
+    }
+});
+
+router.get('/api/stats/teams', requireLogin, async (req, res) => {
+    try {
+        if (req.query.scope !== undefined && typeof req.query.scope !== 'string') {
+            return res.status(400).json({ error: 'Neplatný kontext statistik.' });
+        }
+        const scope = typeof req.query.scope === 'string' ? req.query.scope : 'all';
+        if (!['all', 'home', 'away'].includes(scope)) {
+            return res.status(400).json({ error: 'Neplatný kontext statistik.' });
+        }
+
+        const context = await getTeamStatisticsContext(req);
+        if (context.error) return res.status(400).json({ error: context.error });
+        const { season, liga, teams, matches, leagueObj } = context;
+        const summaryTeams = leagueObj?.isMultigroup ? teams : teams.map(team => ({ ...team, group: null }));
+        const summaries = buildTeamStatisticsOverview(matches, summaryTeams, { season, liga, scope });
+        res.set('Cache-Control', 'private, no-store');
+        res.json({ season, liga, scope, teams: summaries });
+    } catch (error) {
+        console.error('Chyba při načítání přehledu týmových statistik:', error);
+        res.status(500).json({ error: 'Přehled týmových statistik se nepodařilo načíst.' });
+    }
+});
+
+router.get('/api/stats/teams/:teamId', requireLogin, async (req, res) => {
+    try {
+        const teamId = typeof req.params.teamId === 'string' ? req.params.teamId.trim() : '';
+        if (!teamId || teamId.length > 100 || !/^[a-zA-Z0-9_-]+$/.test(teamId)) {
+            return res.status(400).json({ error: 'Neplatné ID týmu.' });
+        }
+
+        const context = await getTeamStatisticsContext(req);
+        if (context.error) return res.status(400).json({ error: context.error });
+        const { season, liga, teams, matches, leagueObj, bonusesBySeason, statusData } = context;
+        if (!teams.some(team => String(team.id) === teamId)) {
+            return res.status(404).json({ error: 'Tým v této lize a sezóně nebyl nalezen.' });
+        }
+
+        const [historicalTeams, historicalMatches, teamLinks, teamLinkExclusions, users] = await Promise.all([
+            Teams.findAll(),
+            Matches.findAll(),
+            TeamLinks.findAll(),
+            TeamLinkExclusions.findAll(),
+            Users.findAll()
+        ]);
+
+        const positions = buildTeamStandingsPositions(teams, matches, season, liga, leagueObj, bonusesBySeason, statusData);
+        const detail = buildTeamStatisticsDetail(matches, teams, teamId, {
+            season,
+            liga,
+            position: positions.get(teamId) ?? null,
+            historicalTeams: Array.isArray(historicalTeams) ? historicalTeams : teams,
+            historicalMatches: Array.isArray(historicalMatches) ? historicalMatches : matches,
+            teamLinks: Array.isArray(teamLinks) ? teamLinks : [],
+            teamLinkExclusions: Array.isArray(teamLinkExclusions) ? teamLinkExclusions : [],
+            users: Array.isArray(users) ? users : []
+        });
+        if (!detail) return res.status(404).json({ error: 'Tým nebyl nalezen.' });
+
+        res.set('Cache-Control', 'private, no-store');
+        res.json(detail);
+    } catch (error) {
+        console.error('Chyba při načítání detailu týmových statistik:', error);
+        res.status(500).json({ error: 'Detail týmových statistik se nepodařilo načíst.' });
     }
 });
 
