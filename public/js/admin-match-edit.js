@@ -33,8 +33,8 @@
             const isInitial = isInitialSelection && String(team.id) === selectedId;
             const sameSeason = String(team.season ?? '') === String(seasonSelect.value);
             if (!sameSeason && !isInitial) return false;
-            if (selectedLeague && team.liga !== selectedLeague && !isInitial) return false;
-            return true;
+            return !(selectedLeague && team.liga !== selectedLeague && !isInitial);
+
         }).sort((a, b) => String(a.name).localeCompare(String(b.name), 'cs', { sensitivity: 'base' }));
 
         select.replaceChildren();

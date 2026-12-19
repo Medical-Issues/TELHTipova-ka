@@ -525,9 +525,14 @@
 @media (min-width: 900px) and (min-height: 640px) {
     .match-edit-page {
         height: 100vh;
-        height: 100dvh;
         min-height: 0;
         overflow: hidden;
+    }
+
+    @supports (height: 100dvh) {
+        .match-edit-page {
+            height: 100dvh;
+        }
     }
 
     .match-edit-page .match-edit-header {
