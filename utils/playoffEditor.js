@@ -5,6 +5,7 @@
 
 const { renderPlayoffBracket, ruleLabel } = require('./playoffBracket');
 const { getStandingsCriteria, rankTeams } = require('./standings');
+const { calculateTeamMatchStats } = require('./teamMatchStats');
 
 function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -793,60 +794,30 @@ function planPlayoffFill(input) {
     return lines;
 }
 function refreshStandingsStats(teams, matches, season, bonusData) {
-    const statsByTeam = new Map();
-    const leagueByTeam = new Map();
-    (teams || []).forEach(team => {
-        statsByTeam.set(Number(team.id), { points: 0, wins: 0, otWins: 0, otLosses: 0, losses: 0, gf: 0, ga: 0 });
-        leagueByTeam.set(Number(team.id), team.liga);
-    });
-
-    (matches || []).forEach(match => {
-        if (match.season !== season || match.isPlayoff || !match.result) return;
-        const homeId = Number(match.homeTeamId);
-        const awayId = Number(match.awayTeamId);
-        const home = statsByTeam.get(homeId);
-        const away = statsByTeam.get(awayId);
-        if (!home || !away || match.liga !== leagueByTeam.get(homeId) || match.liga !== leagueByTeam.get(awayId)) return;
-        const homeGoals = parseInt(match.result.scoreHome, 10);
-        const awayGoals = parseInt(match.result.scoreAway, 10);
-        if (!Number.isFinite(homeGoals) || !Number.isFinite(awayGoals)) return;
-
-        home.gf += homeGoals;
-        home.ga += awayGoals;
-        away.gf += awayGoals;
-        away.ga += homeGoals;
-
-        const overtime = Boolean(match.result.ot);
-        if (homeGoals === awayGoals) {
-            if (overtime && (match.result.overtimeWinner === 'home' || match.result.overtimeWinner === 'away')) {
-                const winner = match.result.overtimeWinner === 'home' ? home : away;
-                const loser = winner === home ? away : home;
-                winner.points += 2;
-                winner.otWins += 1;
-                loser.points += 1;
-                loser.otLosses += 1;
-            } else {
-                home.points += 1;
-                away.points += 1;
-            }
-        } else {
-            const winner = homeGoals > awayGoals ? home : away;
-            const loser = winner === home ? away : home;
-            if (overtime) {
-                winner.points += 2;
-                winner.otWins += 1;
-                loser.points += 1;
-                loser.otLosses += 1;
-            } else {
-                winner.points += 3;
-                winner.wins += 1;
-                loser.losses += 1;
-            }
-        }
-    });
+    const statsByTeam = calculateTeamMatchStats(matches, teams, { season });
 
     return (teams || []).map(team => {
-        const stats = statsByTeam.get(Number(team.id));
+        const stats = statsByTeam[String(team.id)] || {
+            points: 0,
+            matchesPlayed: 0,
+            overallWins: 0,
+            overallLosses: 0,
+            wins: 0,
+            losses: 0,
+            regulationWins: 0,
+            regulationLosses: 0,
+            overtimeWins: 0,
+            overtimeLosses: 0,
+            shootoutWins: 0,
+            shootoutLosses: 0,
+            otWins: 0,
+            otLosses: 0,
+            soWins: 0,
+            soLosses: 0,
+            overtimeSplitUnavailable: false,
+            gf: 0,
+            ga: 0
+        };
         let bonus = bonusData?.[season]?.[team.liga]?.[team.id] || {};
         if (typeof bonus === 'number') bonus = { points: bonus };
         const seasonStats = {

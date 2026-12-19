@@ -1,3 +1,5 @@
+const { getMatchPoints: getNormalizedMatchPoints } = require('./matchDecision');
+
 const DEFAULT_GROUP_CRITERIA = [
     'points',
     'manualTiebreaker',
@@ -35,6 +37,8 @@ const HIGHER_IS_BETTER = new Set([
     'goalDifference',
     'goalsFor',
     'regulationWins',
+    'overtimeWins',
+    'shootoutWins',
     'wins'
 ]);
 
@@ -42,7 +46,10 @@ const LOWER_IS_BETTER = new Set([
     'manualTiebreaker',
     'penaltyMinutes',
     'seeding',
-    'groupRank'
+    'groupRank',
+    'regulationLosses',
+    'overtimeLosses',
+    'shootoutLosses'
 ]);
 
 const STANDINGS_CRITERIA = [
@@ -55,6 +62,11 @@ const STANDINGS_CRITERIA = [
     { key: 'goalDifference', label: 'Celkový rozdíl skóre', description: 'Celkový rozdíl vstřelených a obdržených gólů.' },
     { key: 'goalsFor', label: 'Celkový počet vstřelených gólů', description: 'Počet gólů vstřelených v soutěži.' },
     { key: 'regulationWins', label: 'Výhry v základní době', description: 'Počet výher v základní hrací době.' },
+    { key: 'regulationLosses', label: 'Prohry v základní době', description: 'Počet proher v základní hrací době.' },
+    { key: 'overtimeWins', label: 'Výhry v prodloužení', description: 'Počet výher rozhodnutých v prodloužení.' },
+    { key: 'overtimeLosses', label: 'Prohry v prodloužení', description: 'Počet proher rozhodnutých v prodloužení.' },
+    { key: 'shootoutWins', label: 'Výhry po nájezdech', description: 'Počet výher rozhodnutých samostatnými nájezdy.' },
+    { key: 'shootoutLosses', label: 'Prohry po nájezdech', description: 'Počet proher rozhodnutých samostatnými nájezdy.' },
     { key: 'wins', label: 'Výhry', description: 'Počet výher včetně výher po prodloužení/nájezdech.' },
     { key: 'penaltyMinutes', label: 'Trestné minuty', description: 'Méně trestných minut znamená lepší pořadí.' },
     { key: 'seeding', label: 'Seeding / nasazení', description: 'Ruční nasazení týmu; nižší kladné číslo je lepší.' },
@@ -134,14 +146,8 @@ function getStats(team, season) {
 }
 
 function getPointsFromMatch(match, isHome) {
-    const homeGoals = Number(match.result?.scoreHome ?? match.scoreHome) || 0;
-    const awayGoals = Number(match.result?.scoreAway ?? match.scoreAway) || 0;
-    const overtime = Boolean(match.result?.ot ?? match.ot);
-
-    if (homeGoals === awayGoals) return 1;
-    const homeWon = homeGoals > awayGoals;
-    if (isHome === homeWon) return overtime ? 2 : 3;
-    return overtime ? 1 : 0;
+    const points = getNormalizedMatchPoints(match, isHome);
+    return points?.points ?? 0;
 }
 
 function compareManualTiebreakers(teamValue, opponentValue) {
@@ -171,9 +177,31 @@ function calculateCriterionValue(criterion, team, tiedTeams, context) {
         case 'goalsFor':
             return goalsFor;
         case 'regulationWins':
-            return Number(stats.regulationWins ?? stats.wins) || 0;
+            return (stats.regulationWins ?? stats.wins) == null
+                ? null
+                : Number(stats.regulationWins ?? stats.wins) || 0;
+        case 'regulationLosses':
+            return (stats.regulationLosses ?? stats.losses) == null
+                ? null
+                : (Number(stats.regulationLosses ?? stats.losses) || 0);
+        case 'overtimeWins':
+            return stats.overtimeSplitUnavailable || stats.overtimeWins == null
+                ? null
+                : Number(stats.overtimeWins) || 0;
+        case 'overtimeLosses':
+            return stats.overtimeSplitUnavailable || stats.overtimeLosses == null
+                ? null
+                : Number(stats.overtimeLosses) || 0;
+        case 'shootoutWins':
+            return stats.overtimeSplitUnavailable || stats.shootoutWins == null
+                ? null
+                : Number(stats.shootoutWins) || 0;
+        case 'shootoutLosses':
+            return stats.overtimeSplitUnavailable || stats.shootoutLosses == null
+                ? null
+                : Number(stats.shootoutLosses) || 0;
         case 'wins':
-            return (Number(stats.wins) || 0) + (Number(stats.otWins) || 0);
+            return Number(stats.overallWins ?? (Number(stats.wins) || 0) + (Number(stats.otWins) || 0)) || 0;
         case 'penaltyMinutes': {
             if (stats.penaltyMinutes === undefined || stats.penaltyMinutes === null ||
                 stats.penaltyMinutes === '') return Infinity;
@@ -293,6 +321,10 @@ function rankTeams(teams, options = {}) {
                     scores
                 })
             }));
+            if (values.some(entry => entry.value === null)) {
+                nextGroups.push(group);
+                continue;
+            }
             values.sort((first, second) => {
                 if (criterion === 'manualTiebreaker') {
                     const manualResult = compareManualTiebreakers(first.value, second.value);

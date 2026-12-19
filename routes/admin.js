@@ -67,6 +67,8 @@ const {
     getConfiguredSeasonNames,
     getConfiguredLeagueNamesForSeason
 } = require('../utils/leagueBranding');
+const { DECIDED_IN, formatMatchScore, getMatchDecision, getMatchPoints, normalizeResultForStorage, validateMatchResultInput } = require('../utils/matchDecision');
+const { getMatchEditTeamOptions } = require('../utils/matchEditPage');
 
 const leagueLogoUpload = multer({
     storage: multer.memoryStorage(),
@@ -528,7 +530,7 @@ router.get('/', requireAdmin, async (req, res) => {
         });
 
         html += `
-      <tr class="${m.isPlayoff ? 'playoff-row' : ''}">
+      <tr id="match-${m.id}" class="${m.isPlayoff ? 'playoff-row' : ''}">
         <td><span class="id-badge">${m.id}</span></td>
          <td><span class="team-name">${homeTeam}</span></td>
          <td><span class="team-name">${awayTeam}</span></td>
@@ -583,7 +585,7 @@ router.get('/', requireAdmin, async (req, res) => {
     for (const m of finishedMatches) {
         const homeTeam = teamsFromCurrentSeason.find(t => t.id === m.homeTeamId)?.name || '???';
         const awayTeam = teamsFromCurrentSeason.find(t => t.id === m.awayTeamId)?.name || '???';
-        const result = `${m.result.scoreHome} : ${m.result.scoreAway} ${m.result.ot === true ? "pp/sn" : ""}`;
+        const result = formatMatchScore(m.result);
         const dateObj = new Date(m.datetime);
         const formattedDate = dateObj.toLocaleString('cs-CZ', {
             year: 'numeric',
@@ -594,7 +596,7 @@ router.get('/', requireAdmin, async (req, res) => {
         });
 
         html += `
-        <tr class="${m.isPlayoff ? 'playoff-row' : ''}">
+        <tr id="match-${m.id}" class="${m.isPlayoff ? 'playoff-row' : ''}">
           <td><span class="id-badge">${m.id}</span></td>
           <td><span class="team-name">${homeTeam}</span></td>
           <td><span class="team-name">${awayTeam}</span></td>
@@ -787,6 +789,13 @@ async function verifyStats() {
 
 // Přidání event listeneru
 document.addEventListener('DOMContentLoaded', () => {
+    const matchAnchor = location.hash ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
+    if (matchAnchor) {
+        const sectionCard = matchAnchor.closest('.section-card');
+        if (sectionCard) sectionCard.classList.add('expanded');
+        requestAnimationFrame(() => matchAnchor.scrollIntoView({ block: 'center' }));
+    }
+
     const toggleBtn = document.getElementById('toggleRegistrations');
     if (toggleBtn) {
         toggleBtn.addEventListener('click', toggleRegistrations);
@@ -1233,10 +1242,6 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
     match.postponed = req.body.postponed === 'on';
     match.locked = req.body.locked === 'on';
 
-    if (match.locked) {
-        await removeTipsForDeletedMatch(matchId);
-    }
-
     if (match.isPlayoff && req.body.bo && !isNaN(parseInt(req.body.bo))) {
         match.bo = parseInt(req.body.bo);
     } else {
@@ -1245,8 +1250,50 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
 
     const isSeries = match.isPlayoff && match.bo > 1;
 
+    if (isSeries) {
+        for (let i = 0; i < match.bo; i++) {
+            const oldGame = match.playedMatches?.[i] || {};
+            const hasDecisionField = Object.prototype.hasOwnProperty.call(req.body, `match_${i}_decidedIn`);
+            const selectedDecision = hasDecisionField
+                ? String(req.body[`match_${i}_decidedIn`] || '')
+                : (req.body[`match_${i}_ot`] === 'on' || oldGame.ot === true ? '' : DECIDED_IN.REG);
+            const validationError = validateMatchResultInput({
+                scoreHome: req.body[`match_${i}_home`],
+                scoreAway: req.body[`match_${i}_away`],
+                decidedIn: selectedDecision,
+                shootoutScoreHome: req.body[`match_${i}_shootoutHome`],
+                shootoutScoreAway: req.body[`match_${i}_shootoutAway`]
+            }, {
+                allowUndetermined: Object.keys(oldGame).length > 0 && getMatchDecision(oldGame).overtimeSplitUnavailable,
+                allowTiedShootoutFinalScore: getMatchDecision(oldGame).decidedIn === DECIDED_IN.SO && oldGame.scoreHome != null && oldGame.scoreAway != null && Number(oldGame.scoreHome) === Number(oldGame.scoreAway)
+            });
+            if (validationError) return res.status(400).send(`Zápas série ${i + 1}: ${validationError}`);
+        }
+    } else {
+        const hasDecisionField = Object.prototype.hasOwnProperty.call(req.body, 'decidedIn');
+        const selectedDecision = hasDecisionField
+            ? String(req.body.decidedIn || '')
+            : (req.body.overtime === 'on' ? '' : DECIDED_IN.REG);
+        const validationError = validateMatchResultInput({
+            scoreHome,
+            scoreAway,
+            decidedIn: selectedDecision,
+            shootoutScoreHome: req.body.shootoutScoreHome,
+            shootoutScoreAway: req.body.shootoutScoreAway
+        }, {
+            allowUndetermined: !!match.result && getMatchDecision(match).overtimeSplitUnavailable,
+            allowTiedShootoutFinalScore: !!match.result && getMatchDecision(match).decidedIn === DECIDED_IN.SO && match.result.scoreHome != null && match.result.scoreAway != null && Number(match.result.scoreHome) === Number(match.result.scoreAway)
+        });
+        if (validationError) return res.status(400).send(validationError);
+    }
+
+    if (match.locked) {
+        await removeTipsForDeletedMatch(matchId);
+    }
+
     // --- ULOŽÍME SI STARÝ POČET ODEHRANÝCH ZÁPASŮ ---
     const oldPlayedCount = (match.isPlayoff && match.playedMatches) ? match.playedMatches.length : 0;
+    const oldPlayedMatches = Array.isArray(match.playedMatches) ? match.playedMatches : [];
 
     if (isSeries) {
         match.playedMatches = [];
@@ -1257,16 +1304,49 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
         for (let i = 0; i < match.bo; i++) {
             const h = req.body[`match_${i}_home`];
             const a = req.body[`match_${i}_away`];
-            const ot = req.body[`match_${i}_ot`] === 'on';
             const swap = req.body[`match_${i}_swap`] === 'true';
 
             if (h !== '' && a !== '' && h !== undefined && a !== undefined) {
-                const sH = parseInt(h);
-                const sA = parseInt(a);
-                match.playedMatches.push({ scoreHome: sH, scoreAway: sA, ot, sideSwap: swap });
+                const sH = Number(h);
+                const sA = Number(a);
+                if (!Number.isInteger(sH) || sH < 0 || !Number.isInteger(sA) || sA < 0) {
+                    return res.status(400).send('Skóre zápasů série musí být nezáporná celá čísla.');
+                }
+                const oldGame = oldPlayedMatches[i] || {};
+                const hasDecisionField = Object.prototype.hasOwnProperty.call(req.body, `match_${i}_decidedIn`);
+                const selectedDecision = hasDecisionField
+                    ? String(req.body[`match_${i}_decidedIn`] || '')
+                    : (req.body[`match_${i}_ot`] === 'on' || oldGame.ot === true ? '' : DECIDED_IN.REG);
+                const gameResult = { scoreHome: sH, scoreAway: sA, sideSwap: swap };
+                let playedMatch;
+                if (selectedDecision) {
+                    try {
+                        playedMatch = {
+                            ...normalizeResultForStorage({
+                                ...gameResult,
+                                decidedIn: selectedDecision,
+                                shootoutScoreHome: req.body[`match_${i}_shootoutHome`],
+                                shootoutScoreAway: req.body[`match_${i}_shootoutAway`]
+                            }),
+                            sideSwap: swap
+                        };
+                    } catch (error) {
+                        return res.status(400).send(`Zápas série ${i + 1}: ${error.message}`);
+                    }
+                } else {
+                    playedMatch = {
+                        ...gameResult,
+                        decidedIn: null,
+                        overtimeSplitUnavailable: true
+                    };
+                    if (typeof oldGame.ot === 'boolean') playedMatch.ot = oldGame.ot;
+                    else if (req.body[`match_${i}_ot`] === 'on') playedMatch.ot = true;
+                }
+                match.playedMatches.push(playedMatch);
 
-                if (sH > sA) seriesHomeWins++;
-                else if (sA > sH) seriesAwayWins++;
+                const winner = getWinnerSide(playedMatch, sH, sA);
+                if (winner === 'home') seriesHomeWins++;
+                else if (winner === 'away') seriesAwayWins++;
             }
         }
 
@@ -1288,7 +1368,7 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
             // --- ODESLÁNÍ PRŮBĚŽNÉHO STAVU SÉRIE ---
             if (match.playedMatches.length > oldPlayedCount) {
                 const lastM = match.playedMatches[match.playedMatches.length - 1];
-                await notif.notifySeriesProgress(match, match.playedMatches.length, lastM.scoreHome, lastM.scoreAway, lastM.ot, seriesHomeWins, seriesAwayWins, match.playedMatches);
+                await notif.notifySeriesProgress(match, match.playedMatches.length, lastM.scoreHome, lastM.scoreAway, lastM.decidedIn || lastM.ot, seriesHomeWins, seriesAwayWins, match.playedMatches);
             }
         }
     } else {
@@ -1296,19 +1376,61 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
         if (scoreHome !== '' && scoreAway !== '' && scoreHome !== undefined && scoreAway !== undefined) {
             // PŘIDÁNO: Načtení sideSwap pro BO1 zápasy (pro správné vyhodnocení tipů)
             const sideSwap = req.body.sideSwap === 'true' || req.body.sideSwap === 'on';
-            const scoreH = parseInt(scoreHome);
-            const scoreA = parseInt(scoreAway);
+            const scoreH = Number(scoreHome);
+            const scoreA = Number(scoreAway);
+            if (!Number.isInteger(scoreH) || scoreH < 0 || !Number.isInteger(scoreA) || scoreA < 0) {
+                return res.status(400).send('Skóre musí být nezáporná celá čísla.');
+            }
             const oldResult = match.result;
-            match.result = {
+            const hasDecisionField = Object.prototype.hasOwnProperty.call(req.body, 'decidedIn');
+            const selectedDecision = hasDecisionField
+                ? String(req.body.decidedIn || '')
+                : (req.body.overtime === 'on' ? '' : DECIDED_IN.REG);
+            const shootoutScoreHome = Number(req.body.shootoutScoreHome);
+            const shootoutScoreAway = Number(req.body.shootoutScoreAway);
+            const winner = scoreH > scoreA
+                ? 'home'
+                : scoreA > scoreH
+                    ? 'away'
+                    : selectedDecision === DECIDED_IN.SO && Number.isInteger(shootoutScoreHome) && Number.isInteger(shootoutScoreAway) && shootoutScoreHome !== shootoutScoreAway
+                        ? (shootoutScoreHome > shootoutScoreAway ? 'home' : 'away')
+                        : oldResult?.winner;
+            const result = {
+                ...(oldResult || {}),
                 scoreHome: scoreH,
                 scoreAway: scoreA,
-                ot: req.body.overtime === 'on',
                 sideSwap: sideSwap,
-                winner: scoreH > scoreA ? 'home' : 'away'
+                ...(winner ? { winner } : {})
             };
+            if (selectedDecision) {
+                try {
+                    match.result = normalizeResultForStorage({
+                        ...result,
+                        decidedIn: selectedDecision,
+                        shootoutScoreHome: req.body.shootoutScoreHome,
+                        shootoutScoreAway: req.body.shootoutScoreAway
+                    });
+                } catch (error) {
+                    return res.status(400).send(error.message);
+                }
+            } else {
+                match.result = {
+                    ...result,
+                    decidedIn: null,
+                    overtimeSplitUnavailable: true
+                };
+                if (typeof oldResult?.ot === 'boolean') match.result.ot = oldResult.ot;
+                else if (req.body.overtime === 'on') match.result.ot = true;
+                else delete match.result.ot;
+            }
             // Logování přidání výsledku běžného zápasu
             if (!oldResult) {
-                await logAdminAction(req.session.user, "VÝSLEDEK_ZÁPASU", `Přidán výsledek zápasu ID ${matchId}: ${scoreH}:${scoreA} (${match.liga})${req.body.overtime === 'on' ? ' (prodloužení)' : ''}`, 'match', matchId, req, 'info', true);
+                const decisionLabel = match.result.decidedIn === DECIDED_IN.OT
+                    ? ' (prodloužení)'
+                    : match.result.decidedIn === DECIDED_IN.SO
+                        ? ' (nájezdy)'
+                        : '';
+                await logAdminAction(req.session.user, "VÝSLEDEK_ZÁPASU", `Přidán výsledek zápasu ID ${matchId}: ${scoreH}:${scoreA} (${match.liga})${decisionLabel}`, 'match', matchId, req, 'info', true);
             }
         } else {
             delete match.result;
@@ -1361,7 +1483,7 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
     }
 
     await logAdminAction(req.session.user, "ÚPRAVA_ZÁPASU", `Upraven zápas ID: ${matchId} (Liga: ${match.liga})`, 'match', matchId, req);
-    res.redirect(`/admin?liga=${encodeURIComponent(match.liga)}&season=${encodeURIComponent(match.season)}`);
+    res.redirect(`/admin?liga=${encodeURIComponent(match.liga)}&season=${encodeURIComponent(match.season)}#match-${matchId}`);
 });
 
 router.get('/new/match', requireAdmin, async (req, res) => {
@@ -1823,82 +1945,91 @@ router.post('/new/team', express.urlencoded({ extended: true }), requireAdmin, u
 
 router.get('/edit/:id', requireAdmin, async (req, res) => {
     const matchId = parseInt(req.params.id);
-    let matches = await Matches.findAll();
-    const chosenSeason = await ChosenSeason.findAll();
-    const allTeams = (await Teams.findAll()).filter(t => t.active === true && t.season === chosenSeason);
-
+    const [matches, storedTeams] = await Promise.all([Matches.findAll(), Teams.findAll()]);
     const match = matches.find(m => m.id === matchId);
     if (!match) return renderErrorHtml(res, "Tenhle zápas v rozpisu neexistuje – asi ho odpískali od stolu.", 404);
 
-    // Filtrujeme týmy podle ligy zápasu (pro baráž zobrazíme všechny)
-    const teams = match.isBaraz ? allTeams : allTeams.filter(t => t.liga === match.liga);
-
-    const seasonsFromTeams = allTeams.map(t => t.season).filter(Boolean);
+    const seasonsFromTeams = storedTeams.map(t => t.season).filter(Boolean);
     const seasonsFromMatches = matches.map(m => m.season).filter(Boolean);
     const allSeasons = [...new Set([...seasonsFromTeams, ...seasonsFromMatches])];
-    const uniqueLeagues = [...new Set(allTeams.map(t => t.liga))].sort();
+    let selectedSeason = match.season ?? '';
+    const uniqueLeagues = [...new Set(storedTeams.map(t => t.liga).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'cs', { sensitivity: 'base' }));
+    if (match.liga && !uniqueLeagues.includes(match.liga)) uniqueLeagues.push(match.liga);
     allSeasons.sort((a, b) => {
         const [a1, a2] = a.split('/').map(Number);
         const [b1, b2] = b.split('/').map(Number);
         return b1 - a1 || b2 - a2; // Reverse chronological order (newest first)
     });
+    if (!selectedSeason && allSeasons[0]) selectedSeason = allSeasons[0];
+    if (selectedSeason && !allSeasons.includes(selectedSeason)) allSeasons.unshift(selectedSeason);
+    const teamsForMatchSeason = getMatchEditTeamOptions(storedTeams, match, selectedSeason);
 
     const resultHome = match.result?.scoreHome ?? '';
     const resultAway = match.result?.scoreAway ?? '';
-    const selectedSeason = match.season ?? allSeasons[0] ?? '';
+    const storedDecision = match.result ? getMatchDecision(match).decidedIn : DECIDED_IN.REG;
+    const selectedDecision = storedDecision || '';
+    const allowUndeterminedResult = !!match.result && getMatchDecision(match).overtimeSplitUnavailable;
+    const editDateTime = String(match.datetime || '').slice(0, 16);
+    const editTeamData = JSON.stringify(storedTeams.map(team => ({
+        id: team.id,
+        name: team.name,
+        liga: team.liga,
+        season: team.season,
+        active: team.active === true
+    }))).replace(/</g, '\\u003c');
+    const buildInitialTeamOptions = selectedTeamId => teamsForMatchSeason
+        .filter(team => match.isBaraz || team.liga === match.liga || String(team.id) === String(selectedTeamId))
+        .sort((a, b) => String(a.name).localeCompare(String(b.name), 'cs', { sensitivity: 'base' }))
+        .map(team => `<option value="${escapeHtml(String(team.id))}" ${String(team.id) === String(selectedTeamId) ? 'selected' : ''}>${escapeHtml(String(team.name ?? ''))}${String(team.season ?? '') !== String(selectedSeason) ? ` (${escapeHtml(String(team.season ?? ''))})` : ''}</option>`)
+        .join('');
+    const adminListHref = `/admin?liga=${encodeURIComponent(match.liga || '')}&season=${encodeURIComponent(match.season || '')}#match-${match.id}`;
 
     const isSeries = match.isPlayoff && match.bo > 1;
-
-    // Úprava v admin.js (router.get('/edit/:id'))
-    let matchInputs = `<fieldset id="series-score-fields" style="display: ${isSeries ? 'block' : 'none'}; margin-top: 1rem;"><legend>Jednotlivé zápasy série</legend>`;
-    for (let i = 0; i < 9; i++) {
+    const matchInputs = `<section id="series-score-fields" class="match-edit-card" ${isSeries ? '' : 'hidden'} aria-labelledby="series-heading">
+      <div class="match-edit-card-heading"><div><h2 id="series-heading">Jednotlivá utkání série</h2><p>Výsledek celé série se po uložení dopočítá automaticky.</p></div></div>
+      <div class="match-edit-help">U nájezdů zadejte konečné skóre zápasu a počet proměněných nájezdů zvlášť, například 4:3 a nájezdy 2:1.</div>
+      <nav class="series-game-nav" aria-label="Vybrat utkání série">${Array.from({ length: 9 }, (_, i) => `<button type="button" class="match-edit-button series-game-tab" data-series-game="${i}" aria-label="Utkání série ${i + 1}" aria-pressed="${i === 0}" ${i < (match.bo || 1) ? '' : 'hidden'}>${i + 1}</button>`).join('')}</nav>
+      <div class="series-match-list">${Array.from({ length: 9 }, (_, i) => {
         const mResult = match.playedMatches && match.playedMatches[i] ? match.playedMatches[i] : {};
-        const isMatchVisible = i < (match.bo || 1);
-        const isSwapped = mResult.sideSwap === true; // Načtení stavu z DB
-
-        matchInputs += `
-            <script>
-            function swapSides(idx) {
-        const swapInput = document.getElementById('match_' + idx + '_swap');
-        const labelHome = document.getElementById('label_home_' + idx);
-        const labelAway = document.getElementById('label_away_' + idx);
-
-        const isSwapped = swapInput.value === 'true';
-        if (isSwapped) {
-            swapInput.value = 'false';
-            labelHome.innerText = 'Domácí (doma):'; labelHome.style.color = '#00ff00';
-            labelAway.innerText = 'Hosté (venku):'; labelAway.style.color = '#888';
-        } else {
-            swapInput.value = 'true';
-            labelHome.innerText = 'Hosté (venku):'; labelHome.style.color = '#888';
-            labelAway.innerText = 'Domácí (doma):'; labelAway.style.color = '#00ff00';
-        }
-    }
-            </script>
-            <div id="match_row_${i}" style="margin-bottom: 15px; border: 1px solid #444; padding: 10px; background: #1a1a1a; display: ${isMatchVisible ? 'block' : 'none'};">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                    <strong style="color: orangered;">Zápas ${i + 1}</strong>
-                    <button type="button" class="edit-btn" style="font-size: 0.7em; padding: 2px 8px;" onclick="swapSides(${i})">🔄 Prohodit strany (Kdo je doma)</button>
-                    <input type="hidden" name="match_${i}_swap" id="match_${i}_swap" value="${isSwapped}">
-                </div>
-                <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-                    <label style="display: flex; flex-direction: column;">
-                        <span id="label_home_${i}" style="font-size: 0.75em; color: ${isSwapped ? '#888' : '#00ff00'}">${isSwapped ? 'Hosté (venku)' : 'Domácí (doma)'}:</span>
-                        <input class="league-select" type="number" name="match_${i}_home" value="${mResult.scoreHome ?? ''}" style="width: 65px">
-                    </label>
-                    <span style="margin-top: 15px;">:</span>
-                    <label style="display: flex; flex-direction: column;">
-                        <span id="label_away_${i}" style="font-size: 0.75em; color: ${isSwapped ? '#00ff00' : '#888'}">${isSwapped ? 'Domácí (doma)' : 'Hosté (venku)'}:</span>
-                        <input class="league-select" type="number" name="match_${i}_away" value="${mResult.scoreAway ?? ''}" style="width: 65px">
-                    </label>
-                    <label style="display: flex; align-items: center; gap: 5px; margin-top: 15px; margin-left: 10px; font-size: 0.85em;">
-                        <input type="checkbox" name="match_${i}_ot" ${mResult.ot ? 'checked' : ''}> pp/sn
-                    </label>
-                </div>
+        const isSwapped = mResult.sideSwap === true;
+        const gameDecision = Object.prototype.hasOwnProperty.call(mResult, 'decidedIn')
+            ? (mResult.decidedIn || '')
+            : (mResult.ot === true ? '' : DECIDED_IN.REG);
+        const showMatch = i < (match.bo || 1);
+        const allowTiedShootout = getMatchDecision(mResult).decidedIn === DECIDED_IN.SO && mResult.scoreHome != null && mResult.scoreAway != null && Number(mResult.scoreHome) === Number(mResult.scoreAway);
+        return `
+        <article id="match_row_${i}" class="series-game-card" data-allow-undetermined="${Object.keys(mResult).length > 0 && getMatchDecision(mResult).overtimeSplitUnavailable}" data-allow-tied-shootout="${allowTiedShootout}" ${showMatch ? '' : 'hidden'}>
+          <div class="series-game-header">
+            <h3><span class="series-game-number">${i + 1}</span>Utkání ${i + 1}</h3>
+            <button type="button" class="match-edit-button" data-swap-sides="${i}" aria-label="Prohodit označení domácích a hostů pro utkání ${i + 1}">⇄ Prohodit strany</button>
+            <input type="hidden" name="match_${i}_swap" id="match_${i}_swap" value="${isSwapped}">
+          </div>
+          <div class="series-game-fields">
+            <label class="match-edit-field"><span id="label_home_${i}">${isSwapped ? 'Hosté (venku)' : 'Domácí (doma)'}</span>
+              <input class="match-edit-control" type="number" name="match_${i}_home" value="${escapeHtml(String(mResult.scoreHome ?? ''))}" min="0" step="1" inputmode="numeric" aria-label="Skóre domácí strany, utkání ${i + 1}">
+            </label>
+            <label class="match-edit-field"><span id="label_away_${i}">${isSwapped ? 'Domácí (doma)' : 'Hosté (venku)'}</span>
+              <input class="match-edit-control" type="number" name="match_${i}_away" value="${escapeHtml(String(mResult.scoreAway ?? ''))}" min="0" step="1" inputmode="numeric" aria-label="Skóre hostující strany, utkání ${i + 1}">
+            </label>
+          </div>
+          <div class="series-game-controls">
+            <label class="match-edit-field">Rozhodnutí zápasu
+              <select class="match-edit-control" id="match_${i}_decidedIn" name="match_${i}_decidedIn">
+                <option value="" ${gameDecision === '' ? 'selected' : ''}>Nerozlišeno (starší záznam)</option>
+                <option value="REG" ${gameDecision === DECIDED_IN.REG ? 'selected' : ''}>Základní doba (REG)</option>
+                <option value="OT" ${gameDecision === DECIDED_IN.OT ? 'selected' : ''}>Prodloužení (OT)</option>
+                <option value="SO" ${gameDecision === DECIDED_IN.SO ? 'selected' : ''}>Nájezdy (SO)</option>
+              </select>
+            </label>
+            <div id="match_${i}_shootoutScores" class="series-shootout-scores" ${gameDecision === DECIDED_IN.SO ? '' : 'hidden'}>
+              <label class="match-edit-field">Nájezdy domácích<input class="match-edit-control" type="number" name="match_${i}_shootoutHome" value="${escapeHtml(String(mResult.shootoutScoreHome ?? ''))}" min="0" step="1" inputmode="numeric"></label>
+              <label class="match-edit-field">Nájezdy hostů<input class="match-edit-control" type="number" name="match_${i}_shootoutAway" value="${escapeHtml(String(mResult.shootoutScoreAway ?? ''))}" min="0" step="1" inputmode="numeric"></label>
             </div>
-         `;
-    }
-    matchInputs += '</fieldset>';
+          </div>
+          <div id="match_${i}_preview" class="series-game-preview" aria-live="polite"></div>
+        </article>`;
+      }).join('')}</div>
+    </section>`;
 
     const html = `
 <!DOCTYPE html>
@@ -1908,6 +2039,7 @@ router.get('/edit/:id', requireAdmin, async (req, res) => {
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Upravit zápas #${match.id}</title>
   <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="stylesheet" href="/css/admin-match-edit.css" />
   <link rel="icon" href="/images/logo.png">
   <script>
     function toggleBOInput() {
@@ -1943,12 +2075,64 @@ router.get('/edit/:id', requireAdmin, async (req, res) => {
             }
         }
     }
+    function toggleShootoutScores() {
+        const decision = document.getElementById('decidedIn');
+        const scores = document.getElementById('shootout-score-fields');
+        if (decision && scores) scores.style.display = decision.value === 'SO' ? 'flex' : 'none';
+    }
     window.addEventListener('DOMContentLoaded', () => {
+        if (document.body.classList.contains('match-edit-page')) return;
         toggleBOInput();
+        toggleShootoutScores();
         const boInput = document.getElementById('bo');
         if (boInput) boInput.addEventListener('input', toggleBOInput);
         const isPlayoffCb = document.getElementById('isPlayoff');
         if (isPlayoffCb) isPlayoffCb.addEventListener('change', toggleBOInput);
+
+        const form = document.getElementById('edit-match-form');
+        const validationMessage = document.getElementById('result-validation-error');
+        if (form) {
+            form.addEventListener('submit', event => {
+                const isSeries = document.getElementById('isPlayoff').checked && Number(document.getElementById('bo').value) > 1;
+                let error = null;
+                if (isSeries) {
+                    const seriesLength = Math.min(Number(document.getElementById('bo').value), 9);
+                    for (let i = 0; i < seriesLength; i++) {
+                        const row = document.getElementById('match_row_' + i);
+                        error = getResultValidationError(
+                            form.elements.namedItem('match_' + i + '_home').value,
+                            form.elements.namedItem('match_' + i + '_away').value,
+                            document.getElementById('match_' + i + '_decidedIn').value,
+                            form.elements.namedItem('match_' + i + '_shootoutHome').value,
+                            form.elements.namedItem('match_' + i + '_shootoutAway').value,
+                            row.dataset.allowUndetermined === 'true',
+                            row.dataset.allowTiedShootout === 'true'
+                        );
+                        if (error) break;
+                    }
+                } else {
+                    error = getResultValidationError(
+                        document.getElementById('scoreHome').value,
+                        document.getElementById('scoreAway').value,
+                        document.getElementById('decidedIn').value,
+                        document.getElementById('shootoutScoreHome').value,
+                        document.getElementById('shootoutScoreAway').value,
+                        form.dataset.allowUndetermined === 'true',
+                        form.dataset.allowTiedShootout === 'true'
+                    );
+                }
+
+                if (error) {
+                    event.preventDefault();
+                    validationMessage.textContent = error;
+                    validationMessage.hidden = false;
+                    validationMessage.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                } else {
+                    validationMessage.hidden = true;
+                    validationMessage.textContent = '';
+                }
+            });
+        }
     });
     
     function toggleBarazLigaEdit() {
@@ -1975,108 +2159,177 @@ router.get('/edit/:id', requireAdmin, async (req, res) => {
             labelAway.innerText = 'Domácí (doma):'; labelAway.style.color = '#00ff00';
         }
     }
-  </script>
+    function toggleSeriesShootout(idx) {
+        const decision = document.getElementById('match_' + idx + '_decidedIn');
+        const scores = document.getElementById('match_' + idx + '_shootoutScores');
+        if (decision && scores) scores.style.display = decision.value === 'SO' ? 'flex' : 'none';
+    }
+    function getResultValidationError(scoreHomeValue, scoreAwayValue, decision, shootoutHomeValue, shootoutAwayValue, allowUndetermined, allowTiedShootoutFinalScore) {
+        const homeProvided = scoreHomeValue !== '' && scoreHomeValue != null;
+        const awayProvided = scoreAwayValue !== '' && scoreAwayValue != null;
+        if (!homeProvided && !awayProvided) return null;
+        if (!homeProvided || !awayProvided) return 'Vyplňte skóre domácích i hostů, nebo obě pole nechte prázdná.';
+
+        const scoreHome = Number(scoreHomeValue);
+        const scoreAway = Number(scoreAwayValue);
+        if (!Number.isInteger(scoreHome) || scoreHome < 0 || !Number.isInteger(scoreAway) || scoreAway < 0) {
+            return 'Skóre musí být nezáporná celá čísla.';
+        }
+        if (!decision) {
+            return allowUndetermined ? null : 'Vyberte, zda bylo rozhodnuto v základní době, prodloužení nebo nájezdech.';
+        }
+        if (!['REG', 'OT', 'SO'].includes(decision)) return 'Rozhodnutí zápasu musí být REG, OT nebo SO.';
+        if (decision === 'OT' && scoreHome === scoreAway) return 'Zápas rozhodnutý v prodloužení musí mít rozdílné konečné skóre.';
+        if (decision === 'SO') {
+            const shootoutHomeProvided = shootoutHomeValue !== '' && shootoutHomeValue != null;
+            const shootoutAwayProvided = shootoutAwayValue !== '' && shootoutAwayValue != null;
+            if (!shootoutHomeProvided || !shootoutAwayProvided) return 'U nájezdů vyplňte počet proměněných nájezdů obou týmů.';
+
+            const shootoutHome = Number(shootoutHomeValue);
+            const shootoutAway = Number(shootoutAwayValue);
+            if (!Number.isInteger(shootoutHome) || shootoutHome < 0 || !Number.isInteger(shootoutAway) || shootoutAway < 0) {
+                return 'Počet proměněných nájezdů musí být nezáporná celá čísla.';
+            }
+            if (shootoutHome === shootoutAway) return 'U nájezdů musí být počet proměněných nájezdů rozdílný.';
+            if (scoreHome === scoreAway && !allowTiedShootoutFinalScore) return 'Konečné skóre po nájezdech musí být rozhodnuté (např. 4:3), nikoli nerozhodné.';
+            if (scoreHome !== scoreAway) {
+                const matchWinner = scoreHome > scoreAway ? 'home' : 'away';
+                const shootoutWinner = shootoutHome > shootoutAway ? 'home' : 'away';
+                if (matchWinner !== shootoutWinner) return 'Vítěz nájezdů musí odpovídat vítězi uvedenému v konečném skóre zápasu.';
+            }
+        }
+        return null;
+    }
+    </script>
 </head>
-<body>
-<header class="header">
+<body class="match-edit-page">
+<header class="header match-edit-header">
   <div class="header-main">
     <div class="logo_title"><img height="50" src="/images/logo.png" alt="Logo"><h1 id="title">Tipovačka</h1></div>
     <div class="header-user">
-      <a href="/" class="history-btn">← Zpět na hlavní stránku</a>
+      <a href="${adminListHref}" class="history-btn">← Správa zápasů</a>
     </div>
   </div>
 </header>
-<main>
-  <h1>Upravit zápas ID ${match.id}</h1>
-  <form class="login_form" action="/admin/edit/${match.id}" method="POST">
+<main class="match-edit-main">
+  <div class="match-edit-intro">
+    <div>
+      <h1>Upravit zápas <span>#${match.id}</span></h1>
+      <p>Změny výsledku, termínu a nastavení utkání.</p>
+      <div class="match-edit-badges">
+        <span class="match-edit-badge is-highlighted">${escapeHtml(match.liga || 'Bez ligy')}</span>
+        <span class="match-edit-badge">Sezóna ${escapeHtml(selectedSeason || 'neurčena')}</span>
+        <span class="match-edit-badge">${match.isPlayoff ? 'Playoff' : 'Základní část'}</span>
+      </div>
+    </div>
+    <button class="match-edit-button" type="button" data-open-result-help>Nápověda k výsledku</button>
+  </div>
+
+  <form id="edit-match-form" class="match-edit-form" action="/admin/edit/${match.id}" method="POST" data-league="${escapeHtml(match.liga || '')}" data-allow-undetermined="${allowUndeterminedResult}" data-allow-tied-shootout="${!!match.result && getMatchDecision(match).decidedIn === DECIDED_IN.SO && match.result.scoreHome != null && match.result.scoreAway != null && Number(match.result.scoreHome) === Number(match.result.scoreAway)}">
     <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
-    <label for="homeTeamId">Domácí tým
-      <select class="league-select" style="width: 220px" id="homeTeamId" name="homeTeamId" required>
-        ${teams.sort((a, b) => a.name.localeCompare(b.name, 'cs', { sensitivity: 'base' })).map(t => `<option value="${t.id}" ${t.id === match.homeTeamId ? 'selected' : ''}>${t.name}</option>`).join('')}
-      </select>
-    </label>
-
-    <label for="awayTeamId">Hostující tým
-      <select class="league-select" style="width: 220px" id="awayTeamId" name="awayTeamId" required>
-        ${teams.sort((a, b) => a.name.localeCompare(b.name, 'cs', { sensitivity: 'base' })).map(t => `<option value="${t.id}" ${t.id === match.awayTeamId ? 'selected' : ''}>${t.name}</option>`).join('')}
-      </select>
-    </label>
-    
-    <label for="datetime">Datum a čas
-      <input class="league-select" style="width: 200px" type="datetime-local" id="datetime" name="datetime" value="${match.datetime.slice(0, 16)}" required />
-    </label>
-    
-    <label for="season">Sezóna
-      <select class="league-select" id="season" name="season" required>
-        ${allSeasons.map(sez => `<option value="${sez}" ${sez === selectedSeason ? 'selected' : ''}>${sez}</option>`).join('')}
-      </select>
-    </label>
-    
-    <label style="display: flex; flex-direction: row; align-items: center; margin-top: 1rem; color: orangered; font-weight: bold;">
-      <input type="checkbox" id="isBarazCbEdit" name="isBaraz" ${match.isBaraz ? 'checked' : ''} onchange="toggleBarazLigaEdit()" />
-      Tento zápas je BARÁŽ
-    </label>
-
-    <div id="barazLigaFieldEdit" style="display: ${match.isBaraz ? 'flex' : 'none'}; flex-direction: column; margin-top: 10px;">
-        <label>Liga (Kde se baráž zobrazí)
-          <select class="league-select" style="width: 200px;" name="matchLiga">
-            ${uniqueLeagues.map(l => `<option value="${l}" ${l === match.liga ? 'selected' : ''}>${l}</option>`).join('')}
+    <section class="match-edit-card" aria-labelledby="match-details-heading">
+      <div class="match-edit-card-heading"><div><h2 id="match-details-heading">Týmy a termín</h2><p>Výběr je omezený na ligu a sezónu zápasu; změna sezóny aktualizuje nabídku týmů.</p></div></div>
+      <div class="match-edit-fields match-edit-fields--teams">
+        <label class="match-edit-field" for="homeTeamId">Domácí tým
+          <select class="match-edit-control" id="homeTeamId" name="homeTeamId" data-initial-value="${escapeHtml(String(match.homeTeamId ?? ''))}" required><option value="" ${match.homeTeamId == null ? 'selected' : ''}>Vyberte tým</option>${buildInitialTeamOptions(match.homeTeamId)}</select>
+        </label>
+        <span class="match-edit-vs" aria-hidden="true">VS</span>
+        <label class="match-edit-field" for="awayTeamId">Hostující tým
+          <select class="match-edit-control" id="awayTeamId" name="awayTeamId" data-initial-value="${escapeHtml(String(match.awayTeamId ?? ''))}" required><option value="" ${match.awayTeamId == null ? 'selected' : ''}>Vyberte tým</option>${buildInitialTeamOptions(match.awayTeamId)}</select>
+        </label>
+      </div>
+      <div class="match-edit-fields match-edit-inline-field">
+        <label class="match-edit-field" for="datetime">Datum a čas
+          <input class="match-edit-control" type="datetime-local" id="datetime" name="datetime" value="${escapeHtml(editDateTime)}" required>
+        </label>
+        <label class="match-edit-field" for="season">Sezóna
+          <select class="match-edit-control" id="season" name="season" required>
+            ${allSeasons.map(season => `<option value="${escapeHtml(season)}" ${season === selectedSeason ? 'selected' : ''}>${escapeHtml(season)}</option>`).join('')}
           </select>
         </label>
-    </div>
-
-    <label style="display: flex; flex-direction: row; align-items: center" for="isPlayoff" style="margin-top: 1rem;">
-      <input type="checkbox" id="isPlayoff" name="isPlayoff" ${match.isPlayoff ? 'checked' : ''} onchange="toggleBOInput()" />
-      Tento zápas je součástí playoff
-    </label>
-
-    <div id="boField" style="display:none;">
-      <label for="bo">Počet vítězných zápasů v sérii (bo):
-        <input class="league-select" type="number" id="bo" name="bo" min="1" max="9" value="${match.bo ?? ''}" />
-      </label>
-    </div>
-
-    <label style="display: flex; flex-direction: row; align-items: center; margin-top: 1rem; gap: 5px;" for="postponed">
-      <input type="checkbox" id="postponed" name="postponed" ${match.postponed ? 'checked' : ''} />
-      Zápas je odložen
-    </label>
-
-    <label style="display: flex; flex-direction: row; align-items: center; margin-top: 1rem; margin-bottom: 1rem; gap: 5px;" for="locked">
-      <input type="checkbox" id="locked" name="locked" ${match.locked ? 'checked' : ''} />
-      Zápas je manuálně uzamčen pro tipování
-    </label>
-
-    <fieldset class="edit-score">
-      <legend>Výsledek (pokud je vyhodnocen)</legend>
-      
-      <div id="normal-score-fields" style="display: ${isSeries ? 'none' : 'block'};">
-          <label for="scoreHome">Skóre domácích
-            <input class="league-select" type="number" id="scoreHome" name="scoreHome" value="${resultHome}" min="0" />
-          </label>
-          <label for="scoreAway">Skóre hostů:
-            <input class="league-select" type="number" id="scoreAway" name="scoreAway" value="${resultAway}" min="0" />
-          </label>
-          <label style="display: flex; flex-direction: row; align-items: center" for="overtime">
-            <input type="checkbox" id="overtime" name="overtime" ${match.result?.ot ? 'checked' : ''} />
-            Rozhodnuto v prodloužení?
-          </label>
-          <label style="display: flex; flex-direction: row; align-items: center; margin-top: 10px; color: orangered;" for="sideSwap">
-            <input type="checkbox" id="sideSwap" name="sideSwap" ${match.result?.sideSwap ? 'checked' : ''} />
-            🔄 Prohozené strany (domácí/hosté oproti původnímu nastavení)
-          </label>
       </div>
-      
-      <div id="series-info" style="display: ${isSeries ? 'block' : 'none'}; color: gray;">
-         Skóre série a celkový výsledek se vypočítá automaticky podle zapsaných zápasů níže.
+      <div class="match-edit-toggle-list">
+        <label class="match-edit-toggle" for="isBarazCbEdit"><input type="checkbox" id="isBarazCbEdit" name="isBaraz" ${match.isBaraz ? 'checked' : ''}><span><strong>Baráž</strong><small>Utkání se zobrazí v kontextu vybrané ligy.</small></span></label>
+        <label class="match-edit-toggle" for="isPlayoff"><input type="checkbox" id="isPlayoff" name="isPlayoff" ${match.isPlayoff ? 'checked' : ''}><span><strong>Playoff</strong><small>Umožní nastavit sérii a její jednotlivá utkání.</small></span></label>
+        <label class="match-edit-toggle" for="postponed"><input type="checkbox" id="postponed" name="postponed" ${match.postponed ? 'checked' : ''}><span><strong>Odložený zápas</strong><small>Označí zápas jako odložený.</small></span></label>
+        <label class="match-edit-toggle" for="locked"><input type="checkbox" id="locked" name="locked" ${match.locked ? 'checked' : ''}><span><strong>Uzamknout tipování</strong><small>Manuální uzamčení pro tipování.</small></span></label>
       </div>
-    </fieldset>
-    
+      <div id="barazLigaFieldEdit" class="match-edit-inline-field" ${match.isBaraz ? '' : 'hidden'}>
+        <label class="match-edit-field" for="matchLiga">Liga, ve které se baráž zobrazí
+          <select class="match-edit-control" id="matchLiga" name="matchLiga">
+            ${uniqueLeagues.map(league => `<option value="${escapeHtml(league)}" ${league === match.liga ? 'selected' : ''}>${escapeHtml(league)}</option>`).join('')}
+          </select>
+        </label>
+      </div>
+      <div id="boField" class="match-edit-inline-field" ${match.isPlayoff ? '' : 'hidden'}>
+        <label class="match-edit-field" for="bo">Počet zápasů série (max. 9)
+          <input class="match-edit-control" type="number" id="bo" name="bo" min="1" max="9" value="${match.bo ?? ''}" inputmode="numeric">
+        </label>
+      </div>
+    </section>
+
+    <section class="match-edit-card" aria-labelledby="result-heading">
+      <div class="match-edit-card-heading"><div><h2 id="result-heading">Výsledek zápasu</h2><p>Pokud zápas ještě není odehraný, ponechte obě skóre prázdná.</p></div></div>
+      <div id="normal-score-fields" ${isSeries ? 'hidden' : ''}>
+        <div class="match-edit-score-card">
+          <label class="match-edit-field" for="scoreHome">Skóre domácích
+            <input class="match-edit-control" type="number" id="scoreHome" name="scoreHome" value="${escapeHtml(String(resultHome))}" min="0" step="1" inputmode="numeric">
+          </label>
+          <span class="match-edit-score-separator" aria-hidden="true">:</span>
+          <label class="match-edit-field" for="scoreAway">Skóre hostů
+            <input class="match-edit-control" type="number" id="scoreAway" name="scoreAway" value="${escapeHtml(String(resultAway))}" min="0" step="1" inputmode="numeric">
+          </label>
+        </div>
+        <div class="match-edit-score-meta">
+          <label class="match-edit-field" for="decidedIn">Rozhodnuto v
+            <select class="match-edit-control" id="decidedIn" name="decidedIn">
+              <option value="" ${selectedDecision === '' ? 'selected' : ''}>Nerozlišeno (starší záznam)</option>
+              <option value="REG" ${selectedDecision === DECIDED_IN.REG ? 'selected' : ''}>Základní době (REG)</option>
+              <option value="OT" ${selectedDecision === DECIDED_IN.OT ? 'selected' : ''}>Prodloužení (OT)</option>
+              <option value="SO" ${selectedDecision === DECIDED_IN.SO ? 'selected' : ''}>Nájezdech (SO)</option>
+            </select>
+          </label>
+          <div id="shootout-score-fields" class="shootout-score-fields" ${selectedDecision === DECIDED_IN.SO ? '' : 'hidden'}>
+            <label class="match-edit-field" for="shootoutScoreHome">Nájezdy domácích
+              <input class="match-edit-control" type="number" id="shootoutScoreHome" name="shootoutScoreHome" value="${escapeHtml(String(match.result?.shootoutScoreHome ?? ''))}" min="0" step="1" inputmode="numeric">
+            </label>
+            <label class="match-edit-field" for="shootoutScoreAway">Nájezdy hostů
+              <input class="match-edit-control" type="number" id="shootoutScoreAway" name="shootoutScoreAway" value="${escapeHtml(String(match.result?.shootoutScoreAway ?? ''))}" min="0" step="1" inputmode="numeric">
+            </label>
+          </div>
+          <div id="main-score-preview" class="match-edit-result-preview" aria-live="polite"></div>
+        </div>
+        <label class="match-edit-toggle match-edit-inline-field" for="sideSwap"><input type="checkbox" id="sideSwap" name="sideSwap" ${match.result?.sideSwap ? 'checked' : ''}><span><strong>Prohozené strany</strong><small>Domácí a hosté jsou oproti původnímu nastavení prohozeni.</small></span></label>
+      </div>
+      <div class="match-edit-help">Při nájezdech zadejte konečné skóre zápasu, ne remízu po 60 minutách. Například 3:3 po základní době a nájezdy 2:1 znamenají konečné skóre 4:3 a rozhodnutí SO.</div>
+    </section>
+
     ${matchInputs}
-    
-    <button class="action-btn edit-btn" type="submit" style="margin-top: 15px;">Uložit změny</button>
+
+    <div id="result-validation-error" class="match-edit-error" role="alert" tabindex="-1" hidden></div>
+    <div class="match-edit-actions">
+      <span id="edit-save-status" class="match-edit-save-status" aria-live="polite">Změny se uloží po kliknutí na tlačítko.</span>
+      <div class="match-edit-action-buttons">
+        <button class="match-edit-button" type="button" data-open-result-help>Nápověda</button>
+        <a class="match-edit-button" href="${adminListHref}">Zrušit</a>
+        <button class="match-edit-button match-edit-button--primary" id="match-edit-submit" type="submit">Uložit změny</button>
+      </div>
+    </div>
   </form>
-  <a href="/admin" class="back-link">← Zpět na správu zápasů</a>
+  <script id="match-edit-team-data" type="application/json">${editTeamData}</script>
+  <dialog id="result-instructions-dialog" class="match-edit-dialog">
+      <h2>Jak správně zadat výsledek</h2>
+      <ul>
+        <li>Do skóre zápasu zadejte konečný výsledek, ne remízu po základní době. Například pokud byl stav po 60 minutách <strong>3:3</strong> a domácí vyhráli nájezdy <strong>2:1</strong>, zadejte skóre zápasu <strong>4:3</strong> a jako rozhodnutí vyberte <strong>SO</strong>.</li>
+        <li>Vyberte, zda se rozhodlo v základní době (<strong>REG</strong>), prodloužení (<strong>OT</strong>) nebo nájezdech (<strong>SO</strong>).</li>
+        <li>Skóre nájezdů zadejte zvlášť do polí pro domácí a hosty, například <strong>2:1</strong>. Nerozhoduje tedy samotná remíza v hlavním skóre; vítěz nájezdů musí odpovídat vítězi zadaného konečného skóre.</li>
+        <li>Starší výsledek lze ponechat jako nerozlišený, pokud už nelze spolehlivě zjistit, zda šlo o prodloužení nebo nájezdy.</li>
+        <li>U playoff série vyplňte každé utkání zvlášť; celkové skóre série se dopočítá automaticky.</li>
+      </ul>
+      <button class="match-edit-button" type="button" data-close-result-help>Zavřít</button>
+  </dialog>
 </main>
+<script src="/js/admin-match-edit.js" defer></script>
 </body>
 </html>
     `;
@@ -2132,6 +2385,7 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
 
     // --- ULOŽÍME SI STARÝ POČET ODEHRANÝCH ZÁPASŮ ---
     const oldPlayedCount = (match.isPlayoff && match.playedMatches) ? match.playedMatches.length : 0;
+    const oldPlayedMatches = Array.isArray(match.playedMatches) ? match.playedMatches : [];
 
     if (isSeries) {
         match.playedMatches = [];
@@ -2142,17 +2396,49 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
         for (let i = 0; i < match.bo; i++) {
             const h = req.body[`match_${i}_home`];
             const a = req.body[`match_${i}_away`];
-            const ot = req.body[`match_${i}_ot`] === 'on';
             const swap = req.body[`match_${i}_swap`] === 'true'; // PŘIDÁNO: Načtení stavu swapu
 
             if (h !== '' && a !== '' && h !== undefined && a !== undefined) {
-                const sH = parseInt(h);
-                const sA = parseInt(a);
-                // PŘIDÁNO: Uložení sideSwap do objektu
-                match.playedMatches.push({ scoreHome: sH, scoreAway: sA, ot, sideSwap: swap });
+                const sH = Number(h);
+                const sA = Number(a);
+                if (!Number.isInteger(sH) || sH < 0 || !Number.isInteger(sA) || sA < 0) {
+                    return res.status(400).send('Skóre zápasů série musí být nezáporná celá čísla.');
+                }
+                const oldGame = oldPlayedMatches[i] || {};
+                const hasDecisionField = Object.prototype.hasOwnProperty.call(req.body, `match_${i}_decidedIn`);
+                const selectedDecision = hasDecisionField
+                    ? String(req.body[`match_${i}_decidedIn`] || '')
+                    : (req.body[`match_${i}_ot`] === 'on' || oldGame.ot === true ? '' : DECIDED_IN.REG);
+                const gameResult = { scoreHome: sH, scoreAway: sA, sideSwap: swap };
+                let playedMatch;
+                if (selectedDecision) {
+                    try {
+                        playedMatch = {
+                            ...normalizeResultForStorage({
+                                ...gameResult,
+                                decidedIn: selectedDecision,
+                                shootoutScoreHome: req.body[`match_${i}_shootoutHome`],
+                                shootoutScoreAway: req.body[`match_${i}_shootoutAway`]
+                            }),
+                            sideSwap: swap
+                        };
+                    } catch (error) {
+                        return res.status(400).send(`Zápas série ${i + 1}: ${error.message}`);
+                    }
+                } else {
+                    playedMatch = {
+                        ...gameResult,
+                        decidedIn: null,
+                        overtimeSplitUnavailable: true
+                    };
+                    if (typeof oldGame.ot === 'boolean') playedMatch.ot = oldGame.ot;
+                    else if (req.body[`match_${i}_ot`] === 'on') playedMatch.ot = true;
+                }
+                match.playedMatches.push(playedMatch);
 
-                if (sH > sA) seriesHomeWins++;
-                else if (sA > sH) seriesAwayWins++;
+                const winner = getWinnerSide(playedMatch, sH, sA);
+                if (winner === 'home') seriesHomeWins++;
+                else if (winner === 'away') seriesAwayWins++;
             }
         }
 
@@ -2174,27 +2460,61 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
             // --- ODESLÁNÍ PRŮBĚŽNÉHO STAVU SÉRIE ---
             if (match.playedMatches.length > oldPlayedCount) {
                 const lastM = match.playedMatches[match.playedMatches.length - 1];
-                await notif.notifySeriesProgress(match, match.playedMatches.length, lastM.scoreHome, lastM.scoreAway, lastM.ot, seriesHomeWins, seriesAwayWins, match.playedMatches);
+                await notif.notifySeriesProgress(match, match.playedMatches.length, lastM.scoreHome, lastM.scoreAway, lastM.decidedIn || lastM.ot, seriesHomeWins, seriesAwayWins, match.playedMatches);
             }
         }
     } else {
         // --- ULOŽENÍ VÝSLEDKU BO1 ZÁPASU ---
         if (scoreHome !== '' && scoreAway !== '' && scoreHome !== undefined && scoreAway !== undefined) {
             const sideSwap = req.body.sideSwap === 'true' || req.body.sideSwap === 'on';
-            const scoreH = parseInt(scoreHome);
-            const scoreA = parseInt(scoreAway);
-            const isOvertime = req.body.overtime === 'on';
+            const scoreH = Number(scoreHome);
+            const scoreA = Number(scoreAway);
+            if (!Number.isInteger(scoreH) || scoreH < 0 || !Number.isInteger(scoreA) || scoreA < 0) {
+                return res.status(400).send('Skóre musí být nezáporná celá čísla.');
+            }
             const oldResult = match.result;
-            match.result = {
+            const hasDecisionField = Object.prototype.hasOwnProperty.call(req.body, 'decidedIn');
+            const selectedDecision = hasDecisionField
+                ? String(req.body.decidedIn || '')
+                : (req.body.overtime === 'on' ? '' : DECIDED_IN.REG);
+            const result = {
+                ...(oldResult || {}),
                 scoreHome: scoreH,
                 scoreAway: scoreA,
-                ot: isOvertime,
                 sideSwap: sideSwap,
-                winner: scoreH > scoreA ? 'home' : 'away'
+                ...(scoreH === scoreA && oldResult?.winner
+                    ? { winner: oldResult.winner }
+                    : scoreH === scoreA ? {} : { winner: scoreH > scoreA ? 'home' : 'away' })
             };
+            if (selectedDecision) {
+                try {
+                    match.result = normalizeResultForStorage({
+                        ...result,
+                        decidedIn: selectedDecision,
+                        shootoutScoreHome: req.body.shootoutScoreHome,
+                        shootoutScoreAway: req.body.shootoutScoreAway
+                    });
+                } catch (error) {
+                    return res.status(400).send(error.message);
+                }
+            } else {
+                match.result = {
+                    ...result,
+                    decidedIn: null,
+                    overtimeSplitUnavailable: true
+                };
+                if (typeof oldResult?.ot === 'boolean') match.result.ot = oldResult.ot;
+                else if (req.body.overtime === 'on') match.result.ot = true;
+                else delete match.result.ot;
+            }
             // Logování přidání výsledku běžného zápasu
             if (!oldResult) {
-                await logAdminAction(req.session.user, "VÝSLEDEK_ZÁPASU", `Přidán výsledek zápasu ID ${matchId}: ${scoreH}:${scoreA} (${match.liga})${isOvertime ? ' (prodloužení)' : ''}`, 'match', matchId, req, 'info', true);
+                const decisionLabel = match.result.decidedIn === DECIDED_IN.OT
+                    ? ' (prodloužení)'
+                    : match.result.decidedIn === DECIDED_IN.SO
+                        ? ' (nájezdy)'
+                        : '';
+                await logAdminAction(req.session.user, "VÝSLEDEK_ZÁPASU", `Přidán výsledek zápasu ID ${matchId}: ${scoreH}:${scoreA} (${match.liga})${decisionLabel}`, 'match', matchId, req, 'info', true);
             }
         } else {
             delete match.result;
@@ -2253,7 +2573,7 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
         console.error("Chyba při přepočtech, nebyla odeslána sezóna nebo liga", err);
     }
     await logAdminAction(req.session.user, "ÚPRAVA_ZÁPASU", `Upraven zápas ID: ${matchId} (Liga: ${match.liga})`, 'match', matchId, req);
-    res.redirect(`/admin?liga=${encodeURIComponent(match.liga)}&season=${encodeURIComponent(match.season)}`);
+    res.redirect(`/admin?liga=${encodeURIComponent(match.liga)}&season=${encodeURIComponent(match.season)}#match-${matchId}`);
 });
 
 router.post('/teams/edit/:id', express.urlencoded({ extended: true }), requireAdmin, upload.single('logo'), async (req, res) => {
@@ -5427,20 +5747,18 @@ router.get('/teams/points', requireAdmin, async (req, res) => {
 
     teamsFromCurrentSeason.forEach(t => realScores[t.id] = { points: 0, gf: 0, ga: 0 });
 
-    matches.filter(m => m.season === selectedSeason && m.liga === selectedLiga).forEach(m => {
+    matches.filter(m => m.season === selectedSeason && m.liga === selectedLiga && !m.isPlayoff).forEach(m => {
         if (m.result) {
-            const sH = parseInt(m.result.scoreHome);
-            const sA = parseInt(m.result.scoreAway);
+            const sH = Number(m.result.scoreHome);
+            const sA = Number(m.result.scoreAway);
+            if (!Number.isInteger(sH) || sH < 0 || !Number.isInteger(sA) || sA < 0) return;
             if (realScores[m.homeTeamId]) { realScores[m.homeTeamId].gf += sH; realScores[m.homeTeamId].ga += sA; }
             if (realScores[m.awayTeamId]) { realScores[m.awayTeamId].gf += sA; realScores[m.awayTeamId].ga += sH; }
-            if (m.result.ot) {
-                if (sH > sA) { if (realScores[m.homeTeamId]) realScores[m.homeTeamId].points += 2; if (realScores[m.awayTeamId]) realScores[m.awayTeamId].points += 1; }
-                else { if (realScores[m.awayTeamId]) realScores[m.awayTeamId].points += 2; if (realScores[m.homeTeamId]) realScores[m.homeTeamId].points += 1; }
-            } else {
-                if (sH > sA) { if (realScores[m.homeTeamId]) realScores[m.homeTeamId].points += 3; }
-                else if (sA > sH) { if (realScores[m.awayTeamId]) realScores[m.awayTeamId].points += 3; }
-                else { if (realScores[m.homeTeamId]) realScores[m.homeTeamId].points += 1; if (realScores[m.awayTeamId]) realScores[m.awayTeamId].points += 1; }
-            }
+            const homePoints = getMatchPoints(m, true);
+            const awayPoints = getMatchPoints(m, false);
+            if (!homePoints || !awayPoints) return;
+            if (realScores[m.homeTeamId]) realScores[m.homeTeamId].points += homePoints.points;
+            if (realScores[m.awayTeamId]) realScores[m.awayTeamId].points += awayPoints.points;
         }
     });
 
@@ -12637,8 +12955,17 @@ router.get('/tips', requireAdmin, async (req, res) => {
 
             let statusHtml = '<span class="tip-badge tip-badge-wait">⏳ Bez výsledku</span>';
             if (match.result && match.result.winner) {
+                const decisionLabel = match.result.decidedIn === DECIDED_IN.SO
+                    ? 'SN'
+                    : match.result.decidedIn === DECIDED_IN.OT
+                        ? 'OT'
+                        : match.result.ot
+                            ? 'OT/SN'
+                            : match.result.overtimeSplitUnavailable
+                                ? '?'
+                                : '';
                 const rScore = (match.result.scoreHome !== undefined && match.result.scoreAway !== undefined)
-                    ? `${match.result.scoreHome}:${match.result.scoreAway}${match.result.ot ? 'p' : ''}`
+                    ? `${match.result.scoreHome}:${match.result.scoreAway}${decisionLabel ? ` ${decisionLabel}` : ''}`
                     : (match.result.winner === 'home' ? homeName : awayName);
                 statusHtml = `<span class="tip-badge tip-badge-done">✅ Výsledek: ${escapeTipsHtml(rScore)}</span>`;
             } else if (match.postponed) {

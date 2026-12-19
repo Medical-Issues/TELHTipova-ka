@@ -8,7 +8,14 @@ function getCacheKey(teams, leagueObj, matches, season, liga) {
     const teamIds = teams.map(t => t.id).sort().join(',');
     const matchIds = matches
         .filter(m => m.season === season && m.liga === liga && !m.isPlayoff)
-        .map(m => `${m.id}:${m.result ? `${m.result.scoreHome}-${m.result.scoreAway}-${m.result.ot ? 1 : 0}` : 'S'}`)
+        .map(m => `${m.id}:${m.result ? JSON.stringify([
+            m.result.scoreHome,
+            m.result.scoreAway,
+            m.result.decidedIn ?? null,
+            typeof m.result.ot === 'boolean' ? m.result.ot : null,
+            m.result.shootoutScoreHome ?? null,
+            m.result.shootoutScoreAway ?? null
+        ]) : 'S'}`)
         .join(',');
     return `${season}|${liga}|${teamIds}|${matchIds}|${leagueObj?.quarterfinal}|${leagueObj?.playin}|${leagueObj?.relegation}`;
 }
@@ -69,8 +76,10 @@ function generateMissingMatches(teams, existingMatches, season, liga, leagueObj)
         const team = teams.find(t => Number(t.id) === id);
         const stats = team?.stats?.[season] || {};
         // Použij manuálně zadaný počet her (Z/games/matches/played/gp) pokud existuje
-        const played = Number(stats.games ?? stats.matches ?? stats.played ?? stats.gp)
-            || ((Number(stats.wins) || 0) + (Number(stats.otWins) || 0) + (Number(stats.otLosses) || 0) + (Number(stats.losses) || 0));
+        const configuredPlayed = stats.games ?? stats.matches ?? stats.played ?? stats.gp;
+        const played = configuredPlayed == null
+            ? Number(stats.matchesPlayed ?? ((Number(stats.wins) || 0) + (Number(stats.otWins) || 0) + (Number(stats.otLosses) || 0) + (Number(stats.losses) || 0))) || 0
+            : Number(configuredPlayed) || 0;
         manualPlayed.set(id, played);
         dbPlayed.set(id, 0);
         dbUnplayed.set(id, 0);

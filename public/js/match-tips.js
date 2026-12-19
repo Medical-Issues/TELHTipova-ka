@@ -77,6 +77,21 @@ function escapeHtmlClient(str) {
     }[c]));
 }
 
+function getMatchDecisionLabel(result, swapShootoutSides = false) {
+    if (result?.decidedIn === 'OT') return 'OT';
+    if (result?.decidedIn === 'SO') {
+        const scoreHomeValue = swapShootoutSides ? result.shootoutScoreAway : result.shootoutScoreHome;
+        const scoreAwayValue = swapShootoutSides ? result.shootoutScoreHome : result.shootoutScoreAway;
+        const scoreHome = scoreHomeValue === '' || scoreHomeValue == null ? null : Number(scoreHomeValue);
+        const scoreAway = scoreAwayValue === '' || scoreAwayValue == null ? null : Number(scoreAwayValue);
+        return Number.isInteger(scoreHome) && scoreHome >= 0 && Number.isInteger(scoreAway) && scoreAway >= 0
+            ? `SN (${scoreHome}:${scoreAway})`
+            : 'SN';
+    }
+    if (result?.ot === true) return 'OT/SN';
+    return result?.overtimeSplitUnavailable === true ? '?' : '';
+}
+
 function safeLogoUrl(url) {
     if (!url) return '';
     const str = String(url).trim();
@@ -381,11 +396,12 @@ window.openRecentActivityModal = function() {
                     const scoreBadge = document.createElement('span');
                     scoreBadge.className = 'activity-score-badge';
                     scoreBadge.textContent = m.score || '';
-                    if (m.ot) {
-                        const otSmall = document.createElement('small');
-                        otSmall.style.cssText = 'font-size:10px; color:var(--accent-amber);';
-                        otSmall.textContent = 'p';
-                        scoreBadge.appendChild(otSmall);
+                    const decisionLabel = getMatchDecisionLabel(m);
+                    if (decisionLabel) {
+                        const decisionSmall = document.createElement('small');
+                        decisionSmall.style.cssText = 'font-size:10px; color:var(--accent-amber);';
+                        decisionSmall.textContent = decisionLabel;
+                        scoreBadge.appendChild(decisionSmall);
                     }
 
                     topRow.append(teamsDiv, scoreBadge);
@@ -488,9 +504,10 @@ window.openMatchDetailModal = function(matchId, opts) {
 
             let resultHtml = '';
             if (m.result) {
+                const decisionLabel = getMatchDecisionLabel(m.result);
                 resultHtml = `
                     <div style="text-align: center; margin: 10px 0 14px;">
-                        <span style="font-size: 26px; font-weight: 800; color: #fff; font-family: 'JetBrains Mono', monospace;">${Number(m.result.scoreHome) || 0}:${Number(m.result.scoreAway) || 0}${m.result.ot ? '<small style="font-size:14px; color:var(--accent-amber);">p</small>' : ''}</span>
+                        <span style="font-size: 26px; font-weight: 800; color: #fff; font-family: 'JetBrains Mono', monospace;">${Number(m.result.scoreHome) || 0}:${Number(m.result.scoreAway) || 0}${decisionLabel ? `<small style="font-size:14px; color:var(--accent-amber);">${decisionLabel}</small>` : ''}</span>
                     </div>`;
             }
 
@@ -512,13 +529,15 @@ window.openMatchDetailModal = function(matchId, opts) {
                     const displayAway = pm.sideSwap ? m.homeName : m.awayName;
                     const displayScoreH = Number(pm.sideSwap ? pm.scoreAway : pm.scoreHome) || 0;
                     const displayScoreA = Number(pm.sideSwap ? pm.scoreHome : pm.scoreAway) || 0;
-                    const homeWon = (pm.scoreHome > pm.scoreAway && !pm.sideSwap) || (pm.scoreAway > pm.scoreHome && pm.sideSwap);
-                    const awayWon = (pm.scoreAway > pm.scoreHome && !pm.sideSwap) || (pm.scoreHome > pm.scoreAway && pm.sideSwap);
+                    const actualHomeWon = pm.scoreHome > pm.scoreAway || (pm.scoreHome === pm.scoreAway && pm.shootoutScoreHome > pm.shootoutScoreAway);
+                    const actualAwayWon = pm.scoreAway > pm.scoreHome || (pm.scoreHome === pm.scoreAway && pm.shootoutScoreAway > pm.shootoutScoreHome);
+                    const homeWon = (actualHomeWon && !pm.sideSwap) || (actualAwayWon && pm.sideSwap);
+                    const awayWon = (actualAwayWon && !pm.sideSwap) || (actualHomeWon && pm.sideSwap);
                     return `
                             <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; background: rgba(255,255,255,0.03); border-radius: 6px; margin-bottom: 4px; font-size: 12px;">
                                 <span style="color: var(--text-dim);">${idx + 1}.</span>
                                 <span style="flex: 1; text-align: center; color: ${homeWon ? '#fff' : 'var(--text-dim)'}; font-weight: ${homeWon ? '700' : '400'};">${escapeHtmlClient(displayHome)}</span>
-                                <span style="font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #fff; margin: 0 10px;">${displayScoreH}:${displayScoreA}${pm.ot ? 'p' : ''}</span>
+                                <span style="font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #fff; margin: 0 10px;">${displayScoreH}:${displayScoreA}${getMatchDecisionLabel(pm, pm.sideSwap) ? ` ${getMatchDecisionLabel(pm, pm.sideSwap)}` : ''}</span>
                                 <span style="flex: 1; text-align: center; color: ${awayWon ? '#fff' : 'var(--text-dim)'}; font-weight: ${awayWon ? '700' : '400'};">${escapeHtmlClient(displayAway)}</span>
                             </div>`;
                 }).join('')}
@@ -550,13 +569,15 @@ window.openMatchDetailModal = function(matchId, opts) {
                             const dAway = pm.sideSwap ? h.homeName : h.awayName;
                             const dSH = Number(pm.sideSwap ? pm.scoreAway : pm.scoreHome) || 0;
                             const dSA = Number(pm.sideSwap ? pm.scoreHome : pm.scoreAway) || 0;
-                            const gHomeWon = (pm.scoreHome > pm.scoreAway && !pm.sideSwap) || (pm.scoreAway > pm.scoreHome && pm.sideSwap);
-                            const gAwayWon = (pm.scoreAway > pm.scoreHome && !pm.sideSwap) || (pm.scoreHome > pm.scoreAway && pm.sideSwap);
+                            const actualHomeWon = pm.scoreHome > pm.scoreAway || (pm.scoreHome === pm.scoreAway && pm.shootoutScoreHome > pm.shootoutScoreAway);
+                            const actualAwayWon = pm.scoreAway > pm.scoreHome || (pm.scoreHome === pm.scoreAway && pm.shootoutScoreAway > pm.shootoutScoreHome);
+                            const gHomeWon = (actualHomeWon && !pm.sideSwap) || (actualAwayWon && pm.sideSwap);
+                            const gAwayWon = (actualAwayWon && !pm.sideSwap) || (actualHomeWon && pm.sideSwap);
                             return `
                                     <div style="display: flex; align-items: center; gap: 6px; padding: 3px 6px; font-size: 11px;">
                                         <span style="color: var(--text-dim); width: 14px; flex-shrink: 0;">${idx + 1}.</span>
                                         <span style="flex: 1; text-align: right; ${gHomeWon ? 'color: #fff; font-weight: 700;' : 'color: var(--text-dim);'}">${escapeHtmlClient(dHome)}</span>
-                                        <span style="font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #fff; margin: 0 4px;">${dSH}:${dSA}${pm.ot ? 'p' : ''}</span>
+                                        <span style="font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #fff; margin: 0 4px;">${dSH}:${dSA}${getMatchDecisionLabel(pm, pm.sideSwap) ? ` ${getMatchDecisionLabel(pm, pm.sideSwap)}` : ''}</span>
                                         <span style="flex: 1; ${gAwayWon ? 'color: #fff; font-weight: 700;' : 'color: var(--text-dim);'}">${escapeHtmlClient(dAway)}</span>
                                     </div>`;
                         }).join('');

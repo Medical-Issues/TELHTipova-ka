@@ -286,6 +286,7 @@ function buildConnectors(rounds, parentsOf) {
 }
 
 const { getStandingsCriteria, rankTeams } = require('./standings');
+const { getMatchPoints } = require('./matchDecision');
 
 function matchStandingOverlay(teams, matches, season, liga) {
     const overlay = new Map();
@@ -301,36 +302,15 @@ function matchStandingOverlay(teams, matches, season, liga) {
         const sA = parseInt(result.scoreAway, 10);
         if (!Number.isFinite(sH) || !Number.isFinite(sA)) return;
         counted += 1;
-        const ot = !!result.ot;
         home.gf += sH;
         home.ga += sA;
         away.gf += sA;
         away.ga += sH;
-        let winner;
-        if (sH === sA) {
-            if (ot && (result.overtimeWinner === 'home' || result.overtimeWinner === 'away')) {
-                winner = result.overtimeWinner;
-            } else {
-                home.points += 1;
-                away.points += 1;
-                return;
-            }
-        } else {
-            winner = sH > sA ? 'home' : 'away';
-        }
-        if (winner === 'home') {
-            if (ot) {
-                home.points += 2;
-                away.points += 1;
-            } else {
-                home.points += 3;
-            }
-        } else if (ot) {
-            away.points += 2;
-            home.points += 1;
-        } else {
-            away.points += 3;
-        }
+        const homePoints = getMatchPoints(match, true);
+        const awayPoints = getMatchPoints(match, false);
+        if (!homePoints || !awayPoints) return;
+        home.points += homePoints.points;
+        away.points += awayPoints.points;
     });
     if (!counted) return null;
     const stored = teams.reduce((sum, team) => sum + (Number(team.stats?.[season]?.points) || 0), 0);
@@ -704,7 +684,14 @@ function renderGames(view) {
         const result = match.result;
         const hasScore = result && result.scoreHome !== undefined && result.scoreHome !== null && result.scoreHome !== '';
         const score = hasScore ? `${result.scoreHome}:${result.scoreAway}` : 'Čeká se';
-        const overtime = hasScore && result.ot ? '<span class="pb-ot">p</span>' : '';
+        const decision = result?.decidedIn === 'OT'
+            ? 'pp'
+            : result?.decidedIn === 'SO'
+                ? 'SN'
+                : result?.ot
+                    ? 'pp/SN'
+                    : '';
+        const overtime = hasScore && decision ? `<span class="pb-ot">${decision}</span>` : '';
         return `
             <div class="pb-game pb-game-single">
                 <span class="pb-game-side ${view.homeWins ? 'is-winner' : ''}">${escapeHtml(view.home.name)}</span>
@@ -723,7 +710,14 @@ function renderGames(view) {
             (Number(game.scoreAway) > Number(game.scoreHome) && swapped);
         const awayWon = (Number(game.scoreAway) > Number(game.scoreHome) && !swapped) ||
             (Number(game.scoreHome) > Number(game.scoreAway) && swapped);
-        const overtime = game.ot ? '<span class="pb-ot">p</span>' : '';
+        const decision = game.decidedIn === 'OT'
+            ? 'pp'
+            : game.decidedIn === 'SO'
+                ? 'SN'
+                : game.ot
+                    ? 'pp/SN'
+                    : '';
+        const overtime = decision ? `<span class="pb-ot">${decision}</span>` : '';
         return `
             <div class="pb-game">
                 <span class="pb-game-index">${index + 1}</span>

@@ -62,6 +62,20 @@ test('supports configurable regulation wins and other generic criteria', () => {
     assert.deepEqual(ranked.map(entry => entry.id), [2, 1]);
 });
 
+test('skips unavailable OT/SO tie-break data instead of treating it as zero', () => {
+    const teams = [
+        team(1, { points: 9, overtimeWins: null, overtimeSplitUnavailable: true, gf: 8, ga: 3 }),
+        team(2, { points: 9, overtimeWins: 10, gf: 2, ga: 4 })
+    ];
+
+    const ranked = rankTeams(teams, {
+        season: 'season',
+        criteria: ['points', 'overtimeWins', 'goalDifference']
+    });
+
+    assert.deepEqual(ranked.map(entry => entry.id), [1, 2]);
+});
+
 test('supports phase-specific rule lists and preserves the legacy default', () => {
     assert.deepEqual(
         getStandingsCriteria({

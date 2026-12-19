@@ -11,6 +11,8 @@ const {
 const { Users, Matches, TableTips, ChosenSeason, Players, Settings, Teams, Faq, TeamLinks, LeagueBrandings} = require('../utils/mongoDataAccess');
 const { buildStatisticsBoard } = require('../utils/statisticsBoard');
 const { getStandingsCriteria, rankTeams } = require('../utils/standings');
+const { calculateTeamMatchStats } = require('../utils/teamMatchStats');
+const { formatMatchScore, getMatchDecisionLabel, serializePlayedMatch } = require('../utils/matchDecision');
 const {
     getLeagueBrandingImageFilename,
     findLeagueBranding,
@@ -1485,8 +1487,12 @@ const awayTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.away, mat
                             const displayAway = pm.sideSwap ? homeTeamName : awayTeamName;
                             const displayScoreH = pm.sideSwap ? pm.scoreAway : pm.scoreHome;
                             const displayScoreA = pm.sideSwap ? pm.scoreHome : pm.scoreAway;
-                            const hWinnerClass = (pm.scoreHome > pm.scoreAway && !pm.sideSwap) || (pm.scoreAway > pm.scoreHome && pm.sideSwap);
-                            const aWinnerClass = (pm.scoreAway > pm.scoreHome && !pm.sideSwap) || (pm.scoreHome > pm.scoreAway && pm.sideSwap);
+                            const resultHomeWon = pm.scoreHome > pm.scoreAway ||
+                                (pm.scoreHome === pm.scoreAway && pm.shootoutScoreHome > pm.shootoutScoreAway);
+                            const resultAwayWon = pm.scoreAway > pm.scoreHome ||
+                                (pm.scoreHome === pm.scoreAway && pm.shootoutScoreAway > pm.shootoutScoreHome);
+                            const hWinnerClass = (resultHomeWon && !pm.sideSwap) || (resultAwayWon && pm.sideSwap);
+                            const aWinnerClass = (resultAwayWon && !pm.sideSwap) || (resultHomeWon && pm.sideSwap);
 
                             if (hWinnerClass) currentH++; else if (aWinnerClass) currentA++;
 
@@ -1495,7 +1501,7 @@ const awayTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.away, mat
                                     <span class="playoff-series-game-number">${idx + 1}.</span>
                                     <span class="playoff-series-game-team home ${hWinnerClass ? 'winner' : ''}">${displayHome}</span>
                                     <span class="playoff-series-game-score">
-                                        ${displayScoreH}:${displayScoreA}${pm.ot ? '<small>p</small>' : ''}
+                                        ${displayScoreH}:${displayScoreA}${getMatchDecisionLabel(pm, pm.sideSwap) ? `<small>${getMatchDecisionLabel(pm, pm.sideSwap)}</small>` : ''}
                                     </span>
                                     <span class="playoff-series-game-team away ${aWinnerClass ? 'winner' : ''}">${displayAway}</span>
                                 </div>
@@ -2335,7 +2341,7 @@ function toggleSeriesDetails(btn) {
                 const awayLogoUrl = awayTeamObj?.logo ? `/logoteamu/${awayTeamObj.logo}` : '/images/logo.png';
 
                 const matchTime = match.datetime ? match.datetime.slice(11, 16) : '';
-                const isOvertimeOrShooting = match.result?.ot === true;
+                const decisionLabel = getMatchDecisionLabel(match.result);
 
                 let homeCellItems = "", awayCellItems = "", scoreCellHTML = "";
                 let initHomeClass = "", initAwayClass = "";
@@ -2390,7 +2396,7 @@ function toggleSeriesDetails(btn) {
         <td class="vs">
         <div class="vs-inner vs-history" onclick="openMatchDetailModal('${escapeHtmlGlobal(String(match.id))}', { liga: '${escapeHtmlGlobal(selectedLiga)}', season: '${escapeHtmlGlobal(selectedSeason)}' })" title="Detail zápasu" role="button" tabindex="0" style="cursor: pointer;">
             <span class="match-vs">${match.result?.scoreHome ?? 0}:${match.result?.scoreAway ?? 0}</span>
-            ${isOvertimeOrShooting ? `<span class="vs-ot">pp/sn</span>` : ''}
+            ${decisionLabel ? `<span class="vs-ot">${decisionLabel}</span>` : ''}
             ${matchTime ? `<span class="match-time">${matchTime}</span>` : ''}
         </div>
     </td>
@@ -2424,15 +2430,17 @@ function toggleSeriesDetails(btn) {
                         const displayScoreH = pm.sideSwap ? pm.scoreAway : pm.scoreHome;
                         const displayScoreA = pm.sideSwap ? pm.scoreHome : pm.scoreAway;
 
-                        const hWinner = pm.scoreHome > pm.scoreAway;
-                        if (hWinner) seriesHomeWins++; else seriesAwayWins++;
+                        const resultHomeWon = pm.scoreHome > pm.scoreAway ||
+                            (pm.scoreHome === pm.scoreAway && pm.shootoutScoreHome > pm.shootoutScoreAway);
+                        const hWinner = pm.sideSwap ? !resultHomeWon : resultHomeWon;
+                        if (resultHomeWon) seriesHomeWins++; else seriesAwayWins++;
 
                         return `
                         <div class="playoff-series-game">
                             <span class="playoff-series-game-number">${idx + 1}.</span>
                             <span class="playoff-series-game-team home ${hWinner ? 'winner' : ''}">${displayHome}</span>
                             <span class="playoff-series-game-score">
-                                ${displayScoreH}:${displayScoreA}${pm.ot ? '<small>p</small>' : ''}
+                                ${displayScoreH}:${displayScoreA}${getMatchDecisionLabel(pm, pm.sideSwap) ? `<small>${getMatchDecisionLabel(pm, pm.sideSwap)}</small>` : ''}
                             </span>
                             <span class="playoff-series-game-team away ${!hWinner ? 'winner' : ''}">${displayAway}</span>
                         </div>`;
@@ -4084,6 +4092,8 @@ teamsInGroup.forEach((team, index) => {
                         awayName: awayTeam?.name || 'Hosté',
                         score: `${m.result.scoreHome}:${m.result.scoreAway}`,
                         ot: !!m.result.ot,
+                        decidedIn: m.result.decidedIn ?? null,
+                        overtimeSplitUnavailable: m.result.overtimeSplitUnavailable === true,
                         userPicked: userTip?.winner === 'home' ? homeTeam?.name : (userTip?.winner === 'away' ? awayTeam?.name : null),
                         isCorrect: pts > 0,
                         points: pts
@@ -5828,6 +5838,41 @@ ${header}
 });
 
 // API endpoint pro získání soupisky týmu (pro uživatele)
+router.get('/api/team-statistics', requireLogin, async (req, res) => {
+    try {
+        const chosenSeason = await ChosenSeason.findAll();
+        const season = typeof req.query.season === 'string' ? req.query.season.trim() : chosenSeason;
+        const allowedLeagues = await getAllowedLeagues(season);
+        const settings = await Settings.findAll();
+        const liga = typeof req.query.liga === 'string'
+            ? req.query.liga.trim()
+            : settings?.defaultLeague?.[season] || allowedLeagues[0] || '';
+
+        if (!season || season.length > 100 || !liga || liga.length > 100 || !allowedLeagues.includes(liga)) {
+            return res.status(400).json({ error: 'Vyberte platnou sezónu a ligu.' });
+        }
+
+        const [matches, allTeams] = await Promise.all([Matches.findAll(), Teams.findAll()]);
+        const teams = allTeams.filter(team => team.active && String(team.season) === season && String(team.liga) === liga);
+        const statsByTeamId = calculateTeamMatchStats(matches, teams, { season, liga });
+
+        res.json({
+            season,
+            liga,
+            overtimeSplitUnavailable: Object.values(statsByTeamId).some(stats => stats.overtimeSplitUnavailable),
+            teams: teams.map(team => ({
+                id: team.id,
+                name: team.name,
+                logo: team.logo || null,
+                ...(statsByTeamId[String(team.id)] || {})
+            }))
+        });
+    } catch (error) {
+        console.error('Chyba při načítání statistik týmů:', error);
+        res.status(500).json({ error: 'Statistiky týmů se nepodařilo načíst.' });
+    }
+});
+
 router.get('/api/players/:teamId', requireLogin, async (req, res) => {
     try {
         const teamId = parseInt(req.params.teamId);
@@ -6041,7 +6086,7 @@ router.get('/api/user-profile-h2h', requireLogin, async (req, res) => {
                             matchId: m.id,
                             homeName: homeTeam?.name || 'Domácí',
                             awayName: awayTeam?.name || 'Hosté',
-                            score: `${m.result.scoreHome}:${m.result.scoreAway}${m.result.ot ? 'p' : ''}`,
+                            score: formatMatchScore(m.result),
                             myPick: myTip.winner === 'home' ? (homeTeam?.name || 'Domácí') : (awayTeam?.name || 'Hosté'),
                             targetPick: targetTip.winner === 'home' ? (homeTeam?.name || 'Domácí') : (awayTeam?.name || 'Hosté'),
                             myPts,
@@ -6097,7 +6142,7 @@ router.get('/api/user-profile-h2h', requireLogin, async (req, res) => {
                     awayName: awayTeam?.name || 'Hosté',
                     homeLogo: homeTeam?.logo ? `/logoteamu/${homeTeam.logo}` : '/images/logo.png',
                     awayLogo: awayTeam?.logo ? `/logoteamu/${awayTeam.logo}` : '/images/logo.png',
-                    score: `${m.result.scoreHome}:${m.result.scoreAway}${m.result.ot ? 'p' : ''}`,
+                    score: formatMatchScore(m.result),
                     userPicked: pickedTeamName,
                     isCorrect: pts > 0,
                     points: pts
@@ -6205,8 +6250,10 @@ router.get('/api/recent-activity', requireLogin, async (req, res) => {
                 awayName: awayTeam?.name || 'Hosté',
                 homeLogo: homeTeam?.logo ? `/logoteamu/${teamLogoSanitize(homeTeam.logo)}` : '/images/logo.png',
                 awayLogo: awayTeam?.logo ? `/logoteamu/${teamLogoSanitize(awayTeam.logo)}` : '/images/logo.png',
-                score: `${m.result.scoreHome}:${m.result.scoreAway}`,
+                score: formatMatchScore(m.result),
                 ot: !!m.result.ot,
+                decidedIn: m.result.decidedIn ?? null,
+                overtimeSplitUnavailable: m.result.overtimeSplitUnavailable === true,
                 winner: m.result.winner,
                 userPicked: pickedTeamName,
                 isCorrect: pts > 0,
@@ -6414,7 +6461,7 @@ router.get('/calendar', requireLogin, async (req, res) => {
                     const homeName = homeTeam?.name || '???';
                     const awayName = awayTeam?.name || '???';
                     const time = (toPragueDateTime(m.datetime || m.date) || '').slice(11, 16);
-                    const result = m.result ? `${m.result.scoreHome}:${m.result.scoreAway}${m.result.ot ? 'p' : ''}` : '';
+                    const result = formatMatchScore(m.result);
                     const typeBadge = m.isPlayoff ? `Playoff${m.bo > 1 ? ` BO${m.bo}` : ''}` : 'Základní část';
                     const ligaName = escapeHtmlGlobal(String(m.liga || ''));
                     return `
@@ -6615,18 +6662,13 @@ router.get('/api/match-detail', requireLogin, async (req, res) => {
                 awayName: am?.name || 'Hosté',
                 homeLogo: hm?.logo ? `/logoteamu/${hm.logo}` : '/images/logo.png',
                 awayLogo: am?.logo ? `/logoteamu/${am.logo}` : '/images/logo.png',
-                score: `${m.result.scoreHome}:${m.result.scoreAway}${m.result.ot ? 'p' : ''}`,
+                score: formatMatchScore(m.result),
                 winnerSide: winnerSideOf(m),
                 // Výherce relativně k orientaci TÉTO H2H utkání (zobrazené strany), ne k aktuálnímu zápasu
                 homeWon: m.result.sideSwap === true ? m.result.winner === 'away' : m.result.winner === 'home',
                 awayWon: m.result.sideSwap === true ? m.result.winner === 'home' : m.result.winner === 'away',
                 winnerTeamId: m.result.winner === 'home' ? m.homeTeamId : (m.result.winner === 'away' ? m.awayTeamId : null),
-                playedMatches: (m.playedMatches || []).map(pm => ({
-                    scoreHome: pm.scoreHome,
-                    scoreAway: pm.scoreAway,
-                    ot: !!pm.ot,
-                    sideSwap: !!pm.sideSwap
-                }))
+                playedMatches: (m.playedMatches || []).map(serializePlayedMatch)
             };
         });
 
@@ -6692,7 +6734,7 @@ router.get('/api/match-detail', requireLogin, async (req, res) => {
                 postponed: !!match.postponed,
                 locked: match.locked === true,
                 result: match.result || null,
-                playedMatches: match.playedMatches || []
+                playedMatches: (match.playedMatches || []).map(serializePlayedMatch)
             },
             myTip,
             isStarted,

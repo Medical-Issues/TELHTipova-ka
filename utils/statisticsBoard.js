@@ -1,3 +1,5 @@
+const { getMatchDecision } = require('./matchDecision');
+
 function asArray(value) {
     if (Array.isArray(value)) return value;
     if (value && typeof value === 'object') return Object.values(value);
@@ -28,6 +30,7 @@ function dateParts(match) {
 function evaluateTip(match, tip, nameOf) {
     if (!match?.result || !match.result.winner) return null;
     const res = match.result;
+    const decision = getMatchDecision(match);
     const bo = Number(match.bo);
     const when = dateParts(match);
     const home = nameOf(match.homeTeamId, match.season, match.liga);
@@ -40,6 +43,8 @@ function evaluateTip(match, tip, nameOf) {
         hour: when.hour,
         dow: when.dow,
         ot: res.ot ? 1 : 0,
+        decidedIn: decision.decidedIn,
+        overtimeSplitUnavailable: decision.overtimeSplitUnavailable,
         realSide: res.winner,
         home,
         away,

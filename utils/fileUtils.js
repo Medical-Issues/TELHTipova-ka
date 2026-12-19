@@ -12,6 +12,8 @@ const {
 } = require('./clinchStatus');
 const { calculateZoneProbabilities } = require('./zoneProbability');
 const { getStandingsCriteria, rankTeams } = require('./standings');
+const { calculateTeamMatchStats } = require('./teamMatchStats');
+const { getMatchPoints, getMatchDecision, getWinnerSide } = require('./matchDecision');
 
 async function requireLogin(req, res, next) {
     if (!req.session.user) {
@@ -101,60 +103,40 @@ async function updateTeamsPoints(currentMatches) {
 
     for (const team of teams) {
         if (!team.stats) team.stats = {};
-        for (const season of Object.keys(team.stats)) {
+        const teamMatches = currentMatches.filter(match =>
+            (String(match.homeTeamId) === String(team.id) || String(match.awayTeamId) === String(team.id)) &&
+            (!team.liga || String(match.liga) === String(team.liga))
+        );
+        const seasons = new Set([
+            ...Object.keys(team.stats),
+            ...teamMatches.map(match => match.season).filter(Boolean)
+        ]);
+
+        for (const season of seasons) {
+            const calculated = calculateTeamMatchStats(teamMatches, [team], { season, liga: team.liga })[String(team.id)];
             team.stats[season] = {
-                points: 0, wins: 0, otWins: 0, otLosses: 0, losses: 0
+                points: calculated.points,
+                matchesPlayed: calculated.matchesPlayed,
+                overallWins: calculated.overallWins,
+                overallLosses: calculated.overallLosses,
+                wins: calculated.regulationWins,
+                losses: calculated.regulationLosses,
+                regulationWins: calculated.regulationWins,
+                regulationLosses: calculated.regulationLosses,
+                otWins: calculated.overtimeWins,
+                otLosses: calculated.overtimeLosses,
+                overtimeWins: calculated.overtimeWins,
+                overtimeLosses: calculated.overtimeLosses,
+                soWins: calculated.shootoutWins,
+                soLosses: calculated.shootoutLosses,
+                shootoutWins: calculated.shootoutWins,
+                shootoutLosses: calculated.shootoutLosses,
+                overtimeSplitUnavailable: calculated.overtimeSplitUnavailable,
+                gf: calculated.gf,
+                ga: calculated.ga
             };
         }
     }
-
-    currentMatches.forEach(match => {
-        if (!match.result || typeof match.result.scoreHome !== 'number' || typeof match.result.scoreAway !== 'number') return;
-        if (match.isPlayoff) return;
-
-        const season = match.season;
-        const r = match.result;
-        const ot = !!r.ot;
-
-        const homeTeam = teams.find(t => t.id === match.homeTeamId && t.liga === match.liga);
-        const awayTeam = teams.find(t => t.id === match.awayTeamId && t.liga === match.liga);
-        if (!homeTeam || !awayTeam) return;
-
-        if (!homeTeam.stats[season]) homeTeam.stats[season] = {points: 0, wins: 0, otWins: 0, otLosses: 0, losses: 0};
-        if (!awayTeam.stats[season]) awayTeam.stats[season] = {points: 0, wins: 0, otWins: 0, otLosses: 0, losses: 0};
-
-        let winner;
-        if (r.scoreHome === r.scoreAway) {
-            if (ot && (r.overtimeWinner === 'home' || r.overtimeWinner === 'away')) {
-                winner = r.overtimeWinner;
-            } else {
-                return;
-            }
-        } else {
-            winner = r.scoreHome > r.scoreAway ? 'home' : 'away';
-        }
-
-        const homeStats = homeTeam.stats[season];
-        const awayStats = awayTeam.stats[season];
-
-        if (winner === 'home') {
-            if (ot) {
-                homeStats.points += 2; homeStats.otWins++;
-                awayStats.points += 1; awayStats.otLosses++;
-            } else {
-                homeStats.points += 3; homeStats.wins++;
-                awayStats.losses++;
-            }
-        } else {
-            if (ot) {
-                awayStats.points += 2; awayStats.otWins++;
-                homeStats.points += 1; homeStats.otLosses++;
-            } else {
-                awayStats.points += 3; awayStats.wins++;
-                homeStats.losses++;
-            }
-        }
-    });
 
     try {
         // Uložení do MongoDB
@@ -762,19 +744,16 @@ async function evaluateRegularSeasonTable(season, liga, groupKey = null, isForLe
         const homeId = m.homeTeamId;
         const awayId = m.awayTeamId;
         if(scores[homeId] && scores[awayId]) {
-            const sH = parseInt(m.result.scoreHome);
-            const sA = parseInt(m.result.scoreAway);
+            const sH = Number(m.result.scoreHome);
+            const sA = Number(m.result.scoreAway);
+            if (!Number.isInteger(sH) || sH < 0 || !Number.isInteger(sA) || sA < 0) return;
             scores[homeId].gf += sH; scores[homeId].ga += sA;
             scores[awayId].gf += sA; scores[awayId].ga += sH;
-
-            if (m.result.ot) {
-                if (sH > sA) { scores[homeId].points += 2; scores[awayId].points += 1; }
-                else { scores[awayId].points += 2; scores[homeId].points += 1; }
-            } else {
-                if (sH > sA) scores[homeId].points += 3;
-                else if (sA > sH) scores[awayId].points += 3;
-                else { scores[homeId].points += 1; scores[awayId].points += 1; }
-            }
+            const homePoints = getMatchPoints(m, true);
+            const awayPoints = getMatchPoints(m, false);
+            if (!homePoints || !awayPoints) return;
+            scores[homeId].points += homePoints.points;
+            scores[awayId].points += awayPoints.points;
         }
     });
 
@@ -1141,94 +1120,38 @@ async function prepareDashboardData(req, isHistory = false, isImageExporter = fa
         teamBonusData = await getTeamBonusesData(); 
     } catch (e) {}
 
-    // OPRAVA: Přepočet statistik týmů z aktuálních zápasů pro levý panel
-    // Týmům se nastaví wins, otWins, otLosses, losses podle zápasů v sezóně/lize
-    const teamStatsFromMatches = {};
-    teamsInSelectedLiga.forEach(t => {
-        teamStatsFromMatches[t.id] = { points: 0, wins: 0, otWins: 0, otLosses: 0, losses: 0, gf: 0, ga: 0 };
-    });
-    
-    // Projít všechny zápasy a spočítat statistiky
-    matches.filter(m => m.season === selectedSeason && m.liga === selectedLiga && !m.isPlayoff && m.result).forEach(m => {
-        const homeId = m.homeTeamId;
-        const awayId = m.awayTeamId;
-        if (!teamStatsFromMatches[homeId] || !teamStatsFromMatches[awayId]) return;
-        
-        const r = m.result;
-        const sH = parseInt(r.scoreHome);
-        const sA = parseInt(r.scoreAway);
-        const ot = !!r.ot;
-        
-        // Góly
-        teamStatsFromMatches[homeId].gf += sH;
-        teamStatsFromMatches[homeId].ga += sA;
-        teamStatsFromMatches[awayId].gf += sA;
-        teamStatsFromMatches[awayId].ga += sH;
-        
-        // Určit vítěze
-        let winner;
-        if (sH === sA) {
-            if (ot && (r.overtimeWinner === 'home' || r.overtimeWinner === 'away')) {
-                winner = r.overtimeWinner;
-            } else {
-                // Remíza bez OT - oba dostanou 1 bod
-                teamStatsFromMatches[homeId].points += 1;
-                teamStatsFromMatches[awayId].points += 1;
-                return;
-            }
-        } else {
-            winner = sH > sA ? 'home' : 'away';
-        }
-        
-        // Přidělit body a statistiky
-        if (winner === 'home') {
-            if (ot) {
-                teamStatsFromMatches[homeId].points += 2;
-                teamStatsFromMatches[homeId].otWins++;
-                teamStatsFromMatches[awayId].points += 1;
-                teamStatsFromMatches[awayId].otLosses++;
-            } else {
-                teamStatsFromMatches[homeId].points += 3;
-                teamStatsFromMatches[homeId].wins++;
-                teamStatsFromMatches[awayId].losses++;
-            }
-        } else {
-            if (ot) {
-                teamStatsFromMatches[awayId].points += 2;
-                teamStatsFromMatches[awayId].otWins++;
-                teamStatsFromMatches[homeId].points += 1;
-                teamStatsFromMatches[homeId].otLosses++;
-            } else {
-                teamStatsFromMatches[awayId].points += 3;
-                teamStatsFromMatches[awayId].wins++;
-                teamStatsFromMatches[homeId].losses++;
-            }
-        }
+    const teamStatsFromMatches = calculateTeamMatchStats(matches, teamsInSelectedLiga, {
+        season: selectedSeason,
+        liga: selectedLiga
     });
 
     teamsInSelectedLiga.forEach(t => {
         if (!t.stats) t.stats = {};
-        if (!t.stats[selectedSeason]) t.stats[selectedSeason] = { points: 0, wins: 0, otWins: 0, otLosses: 0, losses: 0 };
+        if (!t.stats[selectedSeason]) t.stats[selectedSeason] = {};
 
-        // Použít statistiky vypočtené ze zápasů
-        const calculatedStats = teamStatsFromMatches[t.id] || { points: 0, wins: 0, otWins: 0, otLosses: 0, losses: 0, gf: 0, ga: 0 };
+        const calculatedStats = teamStatsFromMatches[String(t.id)];
         let bonusEntry = teamBonusData[selectedSeason]?.[selectedLiga]?.[t.id] || { points: 0, games: 0 };
         if (typeof bonusEntry === 'number') bonusEntry = { points: bonusEntry, games: 0 };
 
-        // Nastavit vypočtené statistiky + bonusy
         t.stats[selectedSeason].points = calculatedStats.points + (bonusEntry.points || 0);
-        t.stats[selectedSeason].wins = calculatedStats.wins;
-        t.stats[selectedSeason].otWins = calculatedStats.otWins;
-        t.stats[selectedSeason].otLosses = calculatedStats.otLosses;
-        t.stats[selectedSeason].losses = calculatedStats.losses;
-        
-        // Uložit gf/ga pro zobrazení v tabulce
+        t.stats[selectedSeason].matchesPlayed = calculatedStats.matchesPlayed;
+        t.stats[selectedSeason].overallWins = calculatedStats.overallWins;
+        t.stats[selectedSeason].overallLosses = calculatedStats.overallLosses;
+        t.stats[selectedSeason].wins = calculatedStats.regulationWins;
+        t.stats[selectedSeason].losses = calculatedStats.regulationLosses;
+        t.stats[selectedSeason].regulationWins = calculatedStats.regulationWins;
+        t.stats[selectedSeason].regulationLosses = calculatedStats.regulationLosses;
+        t.stats[selectedSeason].otWins = calculatedStats.overtimeWins;
+        t.stats[selectedSeason].otLosses = calculatedStats.overtimeLosses;
+        t.stats[selectedSeason].overtimeWins = calculatedStats.overtimeWins;
+        t.stats[selectedSeason].overtimeLosses = calculatedStats.overtimeLosses;
+        t.stats[selectedSeason].soWins = calculatedStats.shootoutWins;
+        t.stats[selectedSeason].soLosses = calculatedStats.shootoutLosses;
+        t.stats[selectedSeason].shootoutWins = calculatedStats.shootoutWins;
+        t.stats[selectedSeason].shootoutLosses = calculatedStats.shootoutLosses;
+        t.stats[selectedSeason].overtimeSplitUnavailable = calculatedStats.overtimeSplitUnavailable;
         t.stats[selectedSeason].gf = calculatedStats.gf + (bonusEntry.gf || 0);
         t.stats[selectedSeason].ga = calculatedStats.ga + (bonusEntry.ga || 0);
-        
-        // Pro částečně zamčené ligy zachovat body z databáze pro tipování
-        // Ale pro levý panel vždy zobrazit aktuální stav
-        
         t.stats[selectedSeason].manualGames = bonusEntry.games || 0;
         t.stats[selectedSeason].tiebreaker = bonusEntry.tiebreaker || 0;
     });
@@ -1796,6 +1719,7 @@ async function generateLeftPanel(data, isHistory = false) {
     } = data;
 
     const lockedTeamIds = new Set();
+    const formatStat = value => value == null ? '—' : value;
 
     let html = `
     <section class="stats-container">
@@ -1864,15 +1788,35 @@ async function generateLeftPanel(data, isHistory = false) {
             const opponentScore = teamIsScoredAsHome ? scoreAway : scoreHome;
             const opponentId = Number(match.homeTeamId) === Number(team.id) ? match.awayTeamId : match.homeTeamId;
             const opponentName = teams.find(opponent => Number(opponent.id) === Number(opponentId))?.name || 'Soupeř';
-            const won = teamScore > opponentScore;
-            const overtime = Boolean(match.result.ot);
-            const outcome = won ? (overtime ? 'overtime-win' : 'win') : (overtime ? 'overtime-loss' : 'loss');
-            const resultTitle = won ? (overtime ? 'Výhra po prodloužení' : 'Výhra') : (overtime ? 'Prohra po prodloužení' : 'Prohra');
+            const decision = getMatchDecision(match);
+            const winner = getWinnerSide(match.result, scoreHome, scoreAway);
+            const won = (isScheduledHome && winner === 'home') || (!isScheduledHome && winner === 'away');
+            const outcome = decision.decidedIn === 'OT'
+                ? (won ? 'overtime-win' : 'overtime-loss')
+                : decision.decidedIn === 'SO'
+                    ? (won ? 'shootout-win' : 'shootout-loss')
+                    : decision.decidedIn === 'REG'
+                        ? (won ? 'win' : 'loss')
+                        : (won ? 'unclassified-win' : 'unclassified-loss');
+            const resultTitle = decision.decidedIn === 'OT'
+                ? (won ? 'Výhra po prodloužení' : 'Prohra po prodloužení')
+                : decision.decidedIn === 'SO'
+                    ? (won ? 'Výhra po nájezdech' : 'Prohra po nájezdech')
+                    : decision.decidedIn === 'REG'
+                        ? (won ? 'Výhra' : 'Prohra')
+                        : `${won ? 'Výhra' : 'Prohra'} · typ rozhodnutí nezjištěn`;
 
             return {
                 outcome,
-                label: overtime ? (won ? 'Vp' : 'Pp') : (won ? 'V' : 'P'),
-                overtime,
+                label: decision.decidedIn === 'OT'
+                    ? (won ? 'Vp' : 'Pp')
+                    : decision.decidedIn === 'SO'
+                        ? (won ? 'Vsn' : 'Psn')
+                        : decision.decidedIn === 'REG'
+                            ? (won ? 'V' : 'P')
+                            : (won ? 'V?' : 'P?'),
+                overtime: decision.decidedIn === 'OT' || decision.decidedIn === 'SO',
+                shootout: decision.decidedIn === 'SO',
                 score: `${teamScore}:${opponentScore}`,
                 title: `vs ${opponentName} · ${teamScore}:${opponentScore} · ${resultTitle}`
             };
@@ -1904,15 +1848,17 @@ async function generateLeftPanel(data, isHistory = false) {
             <col style="width: 11%">
             <col style="width: 9%">
             <col style="width: 7%">
-            <col style="width: 5%">
-            <col style="width: 5%">
-            <col style="width: 5%">
-            <col style="width: 5%">
-            <col style="width: 5%">
+            <col style="width: 3.5%">
+            <col style="width: 3.5%">
+            <col style="width: 3.5%">
+            <col style="width: 3.5%">
+            <col style="width: 3.5%">
+            <col style="width: 3.5%">
+            <col style="width: 3.5%">
         </colgroup>
         <thead>
-        <tr><th scope="col" id="points-table-header" colspan="10"><h2>Týmy - ${selectedLiga} ${selectedSeason} Základní část ${leagueObj?.isMultigroup ? `(Skupina ${group})` : ''}</h2></th></tr>
-        <tr id="points-table-second-header"><th class="position">Místo</th><th style="text-align: left; padding-left: 25px">Tým ${!isRegularSeasonFinished && ((leagueObj?.quarterfinal > 0) || (leagueObj?.playin > 0)) ? '<span class="prob-info-icon" title="Procenta = šance na postup (Monte Carlo simulace 10 000 iterací)">ℹ️</span>' : ''}</th><th class="points">Body</th><th>Skóre</th><th>Rozdíl</th><th>Z</th><th>V</th><th>Vpp</th><th>Ppp</th><th>P</th></tr>
+        <tr><th scope="col" id="points-table-header" colspan="12"><h2>Týmy - ${selectedLiga} ${selectedSeason} Základní část ${leagueObj?.isMultigroup ? `(Skupina ${group})` : ''}</h2></th></tr>
+        <tr id="points-table-second-header"><th class="position">Místo</th><th style="text-align: left; padding-left: 25px">Tým ${!isRegularSeasonFinished && ((leagueObj?.quarterfinal > 0) || (leagueObj?.playin > 0)) ? '<span class="prob-info-icon" title="Procenta = šance na postup (Monte Carlo simulace 10 000 iterací)">ℹ️</span>' : ''}</th><th class="points">Body</th><th>Skóre</th><th>Rozdíl</th><th>Z</th><th>V ZD</th><th>P ZD</th><th>V OT</th><th>P OT</th><th>V SN</th><th>P SN</th></tr>
         </thead>
         <tbody>`;
 
@@ -1931,7 +1877,9 @@ async function generateLeftPanel(data, isHistory = false) {
         teamsWithStatuses.forEach((team, index) => {
             const stats = team.stats?.[selectedSeason] || {};
             const myPoints = stats.points || 0;
-            const played = (stats.wins || 0) + (stats.otWins || 0) + (stats.otLosses || 0) + (stats.losses || 0) + (stats.manualGames || 0);
+            const played = stats.matchesPlayed == null
+                ? (stats.wins || 0) + (stats.otWins || 0) + (stats.otLosses || 0) + (stats.losses || 0) + (stats.manualGames || 0)
+                : stats.matchesPlayed + (stats.manualGames || 0);
             const {
                 currentZone,
                 locked,
@@ -2038,10 +1986,12 @@ async function generateLeftPanel(data, isHistory = false) {
                 <td class="numbers">${teamStats.gf}:${teamStats.ga}</td>
                 <td class="numbers">${goalDiff > 0 ? '+' + goalDiff : goalDiff}</td>
                 <td class="numbers">${played}</td>
-                <td class="numbers">${stats.wins || 0}</td>
-                <td class="numbers">${stats.otWins || 0}</td>
-                <td class="numbers">${stats.otLosses || 0}</td>
-                <td class="numbers">${stats.losses || 0}</td>
+                <td class="numbers">${formatStat(stats.regulationWins ?? stats.wins)}</td>
+                <td class="numbers">${formatStat(stats.regulationLosses ?? stats.losses)}</td>
+                <td class="numbers">${formatStat(stats.overtimeWins ?? stats.otWins)}</td>
+                <td class="numbers">${formatStat(stats.overtimeLosses ?? stats.otLosses)}</td>
+                <td class="numbers">${formatStat(stats.shootoutWins ?? stats.soWins)}</td>
+                <td class="numbers">${formatStat(stats.shootoutLosses ?? stats.soLosses)}</td>
             </tr>`;
         });
         html += `</tbody></table><br>`;
@@ -2074,7 +2024,7 @@ async function generateLeftPanel(data, isHistory = false) {
         html += `
         <table class="points-table">
         <thead>
-        <tr><th class="position">Místo</th><th>Tým</th><th class="points">Body</th><th>Skóre</th><th>Rozdíl</th><th>Z</th><th>V</th><th>Vpp</th><th>Ppp</th><th>P</th></tr>
+        <tr><th class="position">Místo</th><th>Tým</th><th class="points">Body</th><th>Skóre</th><th>Rozdíl</th><th>Z</th><th>V ZD</th><th>P ZD</th><th>V OT</th><th>P OT</th><th>V SN</th><th>P SN</th></tr>
         </thead>
         <tbody>`;
 
@@ -2103,7 +2053,9 @@ async function generateLeftPanel(data, isHistory = false) {
         crossGroupStatuses.forEach((team, index) => {
             const stats = team.stats?.[selectedSeason] || {};
             const myPoints = stats.points || 0;
-            const played = (stats.wins || 0) + (stats.otWins || 0) + (stats.otLosses || 0) + (stats.losses || 0) + (stats.manualGames || 0);
+            const played = stats.matchesPlayed == null
+                ? (stats.wins || 0) + (stats.otWins || 0) + (stats.otLosses || 0) + (stats.losses || 0) + (stats.manualGames || 0)
+                : stats.matchesPlayed + (stats.manualGames || 0);
             const teamStats = scores[team.id] || {gf:0, ga:0};
             const goalDiff = teamStats.gf - teamStats.ga;
             const {
@@ -2137,10 +2089,12 @@ async function generateLeftPanel(data, isHistory = false) {
                 <td class="numbers">${teamStats.gf}:${teamStats.ga}</td>
                 <td class="numbers">${goalDiff > 0 ? '+' + goalDiff : goalDiff}</td>
                 <td class="numbers">${played}</td>
-                <td class="numbers">${stats.wins || 0}</td>
-                <td class="numbers">${stats.otWins || 0}</td>
-                <td class="numbers">${stats.otLosses || 0}</td>
-                <td class="numbers">${stats.losses || 0}</td>
+                <td class="numbers">${formatStat(stats.regulationWins ?? stats.wins)}</td>
+                <td class="numbers">${formatStat(stats.regulationLosses ?? stats.losses)}</td>
+                <td class="numbers">${formatStat(stats.overtimeWins ?? stats.otWins)}</td>
+                <td class="numbers">${formatStat(stats.overtimeLosses ?? stats.otLosses)}</td>
+                <td class="numbers">${formatStat(stats.shootoutWins ?? stats.soWins)}</td>
+                <td class="numbers">${formatStat(stats.shootoutLosses ?? stats.soLosses)}</td>
             </tr>`;
         });
 
@@ -2909,8 +2863,21 @@ async function createBilanceImage(data, title, withWatermark = true, customSetti
             ctx.fillText(r.isCorrect ? '✓' : '✗', listX + 30, y + rowH / 2 + 1);
 
             const ptsText = r.points > 0 ? `+${r.points}b` : '0b';
+            const decisionLabel = r.decidedIn === 'OT'
+                ? 'OT'
+                : r.decidedIn === 'SO'
+                    ? 'SN'
+                    : r.overtimeSplitUnavailable
+                        ? (r.ot ? 'OT/SN' : '?')
+                        : r.ot
+                            ? 'OT/SN'
+                            : '';
+            const scoreText = String(r.score || '');
+            const formattedScore = /\s(?:OT|SN|OT\/SN)$/.test(scoreText) || !decisionLabel
+                ? scoreText
+                : `${scoreText} ${decisionLabel}`;
             brand.drawText(ctx, `${r.homeName} vs ${r.awayName}`, listX + 56, y + 26, { size: 17, color: textColor, align: 'left', maxWidth: listW - 130 });
-            brand.drawText(ctx, `${r.score}${r.ot ? 'p' : ''} · tip: ${r.userPicked || '?'} · ${ptsText}`, listX + 56, y + 52, { size: 13, weight: 'normal', color: theme.muted, align: 'left', maxWidth: listW - 130 });
+            brand.drawText(ctx, `${formattedScore} · tip: ${r.userPicked || '?'} · ${ptsText}`, listX + 56, y + 52, { size: 13, weight: 'normal', color: theme.muted, align: 'left', maxWidth: listW - 130 });
         });
 
         if (rows.length === 0) {

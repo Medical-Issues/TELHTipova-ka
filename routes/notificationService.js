@@ -217,7 +217,7 @@ async function processCustomImageForNotification(imageUrl) {
 }
 
 // --- FUNKCE PRO VYTVOŘENÍ "VERSUS" OBRÁZKU ---
-async function createVersusImage(homeTeam, awayTeam, matchId, scoreHome = null, scoreAway = null, seriesMatches = null, ot = false) {
+async function createVersusImage(homeTeam, awayTeam, matchId, scoreHome = null, scoreAway = null, seriesMatches = null, decision = '') {
     if (!homeTeam || !awayTeam) {
         console.error('[createVersusImage] ERROR: Missing teams');
         return null;
@@ -236,15 +236,30 @@ async function createVersusImage(homeTeam, awayTeam, matchId, scoreHome = null, 
     const isResult = scoreHome !== null && scoreAway !== null;
     const homeWon = isResult && Number(scoreHome) > Number(scoreAway);
     const awayWon = isResult && Number(scoreAway) > Number(scoreHome);
+    const decisionNote = decision === 'OT'
+        ? 'PO PRODLOUŽENÍ'
+        : decision === 'SO'
+            ? 'PO NÁJEZDECH'
+            : decision === true
+                ? 'PRODLOUŽENÍ / NÁJEZDY (STARÝ ZÁZNAM)'
+                : null;
     const bottomLines = [];
     if (seriesMatches && Array.isArray(seriesMatches) && seriesMatches.length > 0) {
-        const seriesWinsH = seriesMatches.filter(m => m.sideSwap ? m.scoreAway > m.scoreHome : m.scoreHome > m.scoreAway).length;
-        const seriesWinsA = seriesMatches.filter(m => m.sideSwap ? m.scoreHome > m.scoreAway : m.scoreAway > m.scoreHome).length;
+        const getSeriesWinner = match => {
+            const homeWon = match.scoreHome > match.scoreAway ||
+                (match.scoreHome === match.scoreAway && match.shootoutScoreHome > match.shootoutScoreAway);
+            const awayWon = match.scoreAway > match.scoreHome ||
+                (match.scoreHome === match.scoreAway && match.shootoutScoreAway > match.shootoutScoreHome);
+            if (match.sideSwap) return homeWon ? 'away' : awayWon ? 'home' : null;
+            return homeWon ? 'home' : awayWon ? 'away' : null;
+        };
+        const seriesWinsH = seriesMatches.filter(match => getSeriesWinner(match) === 'home').length;
+        const seriesWinsA = seriesMatches.filter(match => getSeriesWinner(match) === 'away').length;
         bottomLines.push({ text: `STAV SÉRIE  ${seriesWinsH} : ${seriesWinsA}`, color: theme.gold, size: 15 });
     }
     await brand.drawMatchupLayout(ctx, width, height, homeTeam, awayTeam, theme, {
         kicker: isResult ? 'KONEČNÝ VÝSLEDEK' : 'ZÁPAS',
-        center: isResult ? { type: 'score', scoreHome, scoreAway, label: 'SKÓRE ZÁPASU', note: ot ? 'PO PRODLOUŽENÍ / NÁJEZDECH' : null } : { type: 'vs' },
+        center: isResult ? { type: 'score', scoreHome, scoreAway, label: 'SKÓRE ZÁPASU', note: decisionNote } : { type: 'vs' },
         bottomLines,
         highlight: homeWon ? 'home' : awayWon ? 'away' : null
     });
@@ -601,8 +616,14 @@ const notifyResult = async (matchId, scoreHome, scoreAway) => {
         body = `Série ${homeTeam.name} vs ${awayTeam.name} skončila. Konečný stav: ${scoreHome}:${scoreAway}`;
     } else {
         title = "🏒 Zápas vyhodnocen!";
-        const otText = match.result && match.result.ot ? " (pp/sn)" : "";
-        body = `Výsledek: ${homeTeam.name} ${scoreHome}:${scoreAway}${otText} ${awayTeam.name}`;
+        const decisionText = match.result?.decidedIn === 'OT'
+            ? ' (prodloužení)'
+            : match.result?.decidedIn === 'SO'
+                ? ' (nájezdy)'
+                : match.result?.ot
+                    ? ' (prodloužení/nájezdy – starý záznam)'
+                    : '';
+        body = `Výsledek: ${homeTeam.name} ${scoreHome}:${scoreAway}${decisionText} ${awayTeam.name}`;
     }
 
     // VYGENEROVÁNÍ DYNAMICKÉHO OBRÁZKU
@@ -613,8 +634,8 @@ const notifyResult = async (matchId, scoreHome, scoreAway) => {
         if (isSeries && match.playedMatches) {
             seriesMatches = match.playedMatches;
         }
-        const isOt = match.result && match.result.ot;
-        heroImageUrl = await createVersusImage(homeTeam, awayTeam, match.id, scoreHome, scoreAway, seriesMatches, isOt);
+        const decision = match.result?.decidedIn || (match.result?.ot ? true : '');
+        heroImageUrl = await createVersusImage(homeTeam, awayTeam, match.id, scoreHome, scoreAway, seriesMatches, decision);
     } catch (err) {
         console.error("Chyba při generování Versus obrázku:", err);
     }
@@ -668,10 +689,16 @@ const notifySeriesProgress = async (matchOrId, matchIndex, scoreHome, scoreAway,
         console.error("Chyba při generování Versus obrázku:", err);
     }
 
-    const otText = ot ? " pp" : "";
+    const decisionText = ot === 'OT'
+        ? ' OT'
+        : ot === 'SO'
+            ? ' SN'
+            : ot === true
+                ? ' OT/SN'
+                : '';
     const payload = {
         title: `🏒 Playoff: ${homeTeam.name} vs ${awayTeam.name}`,
-        body: `${matchIndex}. zápas: ${scoreHome}:${scoreAway}${otText} | Průběžný stav série: ${seriesScoreH}:${seriesScoreA}`,
+        body: `${matchIndex}. zápas: ${scoreHome}:${scoreAway}${decisionText} | Průběžný stav série: ${seriesScoreH}:${seriesScoreA}`,
         icon: '/images/logo.png',
         image: heroImageUrl, // PŘIDANÝ OBRÁZEK
         vibrate: [200, 200, 200, 400, 100, 100, 100, 100, 100],

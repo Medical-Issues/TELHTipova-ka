@@ -93,12 +93,19 @@ function summarize(list) {
     const sum = {
         tips: 0, points: 0, max: 0, hit: 0, exact: 0, deltaSum: 0, deltaN: 0,
         regular: emptyKind(), bo1: emptyKind(), series: emptyKind(),
-        ot: emptyKind(), notOt: emptyKind(), homePick: emptyKind(), awayPick: emptyKind()
+        decisionReg: emptyKind(), decisionOt: emptyKind(), decisionSo: emptyKind(), decisionUnknown: emptyKind(),
+        homePick: emptyKind(), awayPick: emptyKind()
+    };
+    const decisionBuckets = {
+        REG: sum.decisionReg,
+        OT: sum.decisionOt,
+        SO: sum.decisionSo
     };
     for (const tip of list) {
         addKind(sum, tip);
         addKind(sum[tip.kind] || sum.regular, tip);
-        addKind(tip.ot ? sum.ot : sum.notOt, tip);
+        if (decisionBuckets[tip.decidedIn]) addKind(decisionBuckets[tip.decidedIn], tip);
+        else if (tip.overtimeSplitUnavailable) addKind(sum.decisionUnknown, tip);
         if (tip.side === 'home') addKind(sum.homePick, tip);
         if (tip.side === 'away') addKind(sum.awayPick, tip);
     }
@@ -248,8 +255,8 @@ function matchBoards(list) {
         if (!board) {
             board = {
                 key, id: tip.id, season: tip.season, league: tip.league, date: tip.date, time: tip.time,
-                home: tip.home, away: tip.away, real: tip.real, realSide: tip.realSide, kind: tip.kind,
-                ot: tip.ot, tippers: []
+                home: tip.home, away: tip.away, real: tip.real, realSide: tip.realSide, decidedIn: tip.decidedIn, kind: tip.kind,
+                ot: tip.ot, overtimeSplitUnavailable: tip.overtimeSplitUnavailable, tippers: []
             };
             map.set(key, board);
         }
@@ -289,6 +296,20 @@ function sideWord(side) {
     if (side === 'away') return 'hosté';
     if (side === 'draw') return 'remíza';
     return '—';
+}
+function shootoutBadge(board, side) {
+    if (board.decidedIn !== 'SO' || !['home', 'away'].includes(board.realSide)) return '';
+    const won = board.realSide === side;
+    return `<span class="stb-shootout-result ${won ? 'shootout-win' : 'shootout-loss'}" aria-label="${won ? 'Výhra' : 'Prohra'} po samostatných nájezdech">${won ? 'Vsn' : 'Psn'}</span>`;
+}
+function matchTeams(board) {
+    return `${esc(board.home)}${shootoutBadge(board, 'home')} – ${esc(board.away)}${shootoutBadge(board, 'away')}`;
+}
+function decisionLabel(board) {
+    if (board.decidedIn === 'OT') return 'OT';
+    if (board.decidedIn === 'SO') return 'SN';
+    if (board.overtimeSplitUnavailable) return board.ot ? 'OT/SN?' : 'nerozlišeno';
+    return '';
 }
 function minSample() {
     return state.league === 'all' ? 20 : 8;
@@ -484,7 +505,7 @@ function lastRound(boards) {
         const otherPoints = others.reduce((sum, tip) => sum + tip.points, 0);
         const otherAvg = others.length ? otherPoints / others.length : null;
         return `<tr class="${mineTip ? '' : ''}">
-            <td>${esc(board.home)} – ${esc(board.away)}${board.ot ? ' <span class="faint">prodl.</span>' : ''}<div class="faint">${esc(board.league)} · ${kindName(board.kind)}</div></td>
+            <td>${matchTeams(board)}${decisionLabel(board) ? ' <span class="faint">' + decisionLabel(board) + '</span>' : ''}<div class="faint">${esc(board.league)} · ${kindName(board.kind)}</div></td>
             <td>${esc(board.real)}</td>
             <td>${mineTip ? esc(mineTip.tip) : '<span class="faint">netipoval</span>'}</td>
             <td class="num">${mineTip ? mineTip.points + ' / ' + mineTip.max : '—'}</td>
@@ -726,7 +747,7 @@ function pageHra(rows, boards) {
             ${statBox('Necháno na stole', String(waste), 'bodů z maxima')}
         </div>
         <div class="grid cols-2" style="margin-top:14px">
-            <section class="card"><h2>Domácí, hosté, prodloužení</h2><div class="bias">${biasBlock(mine, self)}</div></section>
+            <section class="card"><h2>Úspěšnost podle průběhu zápasu</h2><div class="bias">${biasBlock(mine, self)}</div></section>
             <section class="card"><h2>Série</h2>
                 <div class="user-stats-grid">
                     ${statBox('Nejdelší trefy', String(mine.bestW), 'v řadě')}
@@ -769,9 +790,11 @@ function biasBlock(mine, self) {
     const lines = [
         [self ? 'Tipuješ domácí' : 'Tipuje domácí', mine.homePick],
         [self ? 'Tipuješ hosty' : 'Tipuje hosty', mine.awayPick],
-        ['Šlo to do prodloužení', mine.ot],
-        ['Bez prodloužení', mine.notOt]
+        ['Základní doba (REG)', mine.decisionReg],
+        ['Prodloužení (OT)', mine.decisionOt],
+        ['Nájezdy (SO)', mine.decisionSo]
     ];
+    if (mine.decisionUnknown.tips) lines.push(['Nerozlišené starší výsledky', mine.decisionUnknown]);
     return lines.map(([label, sum]) => `<div class="split"><span>${label}</span>${bar(sum.points, sum.max || 1)}<b>${sum.tips ? pct(sum.points, sum.max) : '—'}</b></div><div class="faint bucket-meta">${sum.tips} tipů · ${sum.points}/${sum.max} bodů · vítěz ${pct(sum.hit, sum.tips)}</div>`).join('');
 }
 function miniMatches(list, empty, user) {
@@ -780,7 +803,7 @@ function miniMatches(list, empty, user) {
     if (!list.length) return '<p class="muted">' + esc(empty) + '</p>';
     return '<div class="list">' + list.map((board) => {
         const mine = board.tippers.find((tip) => tip.user === who);
-        return `<div class="row"><div><strong>${esc(board.home)} – ${esc(board.away)}</strong><div class="sub">${czDate(board.date)} · výsledek ${esc(board.real)} · ${tipLabel} ${mine ? esc(mine.tip) : '—'} · ${mine ? mine.points + '/' + mine.max + ' b' : ''}</div></div><div>${board.hits}/${board.n}</div></div>`;
+        return `<div class="row"><div><strong>${matchTeams(board)}</strong><div class="sub">${czDate(board.date)} · výsledek ${esc(board.real)} · ${tipLabel} ${mine ? esc(mine.tip) : '—'} · ${mine ? mine.points + '/' + mine.max + ' b' : ''}</div></div><div>${board.hits}/${board.n}</div></div>`;
     }).join('') + '</div>';
 }
 function missNote(tip) {
@@ -984,7 +1007,7 @@ function pageZapasy(boards) {
         const mine = board.tippers.find((tip) => tip.user === state.user);
         const main = `<tr class="click" data-match="${esc(board.key)}">
             <td>${czDate(board.date)}<div class="faint">${esc(board.league)}</div></td>
-            <td>${esc(board.home)} – ${esc(board.away)}${board.ot ? ' <span class="faint">p</span>' : ''}<div class="faint">${kindName(board.kind)} · ${esc(board.real)}</div></td>
+            <td>${matchTeams(board)}${decisionLabel(board) ? ' <span class="faint">' + decisionLabel(board) + '</span>' : ''}<div class="faint">${kindName(board.kind)} · ${esc(board.real)}</div></td>
             <td>${mine ? esc(mine.tip) + ' · ' + mine.points + '/' + mine.max : '<span class="faint">netipoval</span>'}</td>
             <td class="num">${board.hits}/${board.n}</td>
             <td>${board.majorityStrict ? sideWord(board.majority) + ' ' + board.majorityN + '/' + board.n : 'bez většiny'}</td>
@@ -1197,8 +1220,16 @@ function pageRekordy(rows, boards) {
         max: row.bo1.max + row.series.max
     })).filter((row) => row.tips >= 8 && row.max).sort((a, b) => b.points / b.max - a.points / a.max);
     pushRecord(cards, 'Nejlepší playoff', playoffRows[0], playoffRows[0] && pct(playoffRows[0].points, playoffRows[0].max), playoffRows[1] ? playoffRows[1].user + ' · ' + pct(playoffRows[1].points, playoffRows[1].max) : 'od 8 playoff tipů');
-    const otRows = rows.filter((row) => row.ot.tips >= 8 && row.ot.max).slice().sort((a, b) => b.ot.points / b.ot.max - a.ot.points / a.ot.max);
-    pushRecord(cards, 'Nejlepší v prodloužení', otRows[0], otRows[0] && pct(otRows[0].ot.points, otRows[0].ot.max), otRows[1] ? otRows[1].user + ' · ' + pct(otRows[1].ot.points, otRows[1].ot.max) : 'od 8 zápasů v prodloužení');
+    for (const [key, title] of [
+        ['decisionReg', 'Nejlepší tipování · REG'],
+        ['decisionOt', 'Nejlepší tipování · OT'],
+        ['decisionSo', 'Nejlepší tipování · SO']
+    ]) {
+        const decisionRows = rows.filter((row) => row[key].tips >= 8 && row[key].max)
+            .slice().sort((a, b) => b[key].points / b[key].max - a[key].points / a[key].max);
+        pushRecord(cards, title, decisionRows[0], decisionRows[0] && pct(decisionRows[0][key].points, decisionRows[0][key].max),
+            decisionRows[1] ? decisionRows[1].user + ' · ' + pct(decisionRows[1][key].points, decisionRows[1][key].max) : 'od 8 rozlišených zápasů');
+    }
     const wasteRows = rows.filter((row) => row.max - row.points > 0).slice().sort((a, b) => (b.max - b.points) - (a.max - a.points));
     pushRecord(cards, 'Nejvíc bodů na stole', wasteRows[0], wasteRows[0] && ((wasteRows[0].max - wasteRows[0].points) + ' bodů'), wasteRows[1] && (wasteRows[1].user + ' · ' + (wasteRows[1].max - wasteRows[1].points)));
     const fiveLead = mapLead(fiveMap);
@@ -1228,7 +1259,7 @@ function pageRekordy(rows, boards) {
     const html = cards.filter((card) => card && card.name).map((card) => `<article class="card rec ${card.name === state.user ? 'is-you' : ''}"><span class="rec-kicker">${esc(card.title)}</span><b>${esc(card.value)}</b><em>${esc(card.name)}${card.name === state.user ? '<span class="you"> ty</span>' : ''}</em>${card.second ? `<div class="rec-second">${esc(card.second)}</div>` : ''}</article>`).join('');
     return `
         ${banner()}
-        <p class="page-intro">Rekordy drží filtr. Úspěšnost bodů, trefa vítěze a základní část až od ${sample} tipů. Odchylka skóre až od 5 zápasů na jeden zápas, playoff a prodloužení od 8 tipů, nejslabší den od 3 tipů v jeden den, posun půlek od 8 tipů v každé půlce.</p>
+        <p class="page-intro">Rekordy drží filtr. Úspěšnost bodů, trefa vítěze a základní část až od ${sample} tipů. Odchylka skóre až od 5 zápasů na jeden zápas, playoff a REG/OT/SO od 8 rozlišených zápasů, nejslabší den od 3 tipů v jeden den, posun půlek od 8 tipů v každé půlce.</p>
         <div class="recs">${html || '<div class="card empty">Na rekordy je málo dat.</div>'}</div>`;
 }
 function pushRecord(cards, title, row, value, second) {

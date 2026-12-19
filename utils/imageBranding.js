@@ -529,9 +529,18 @@ async function drawMatchupLayout(ctx, width, height, homeTeam, awayTeam, theme, 
         const startX = width / 2 - totalW / 2;
         series.forEach((match, idx) => {
             const bx = startX + idx * (boxW + boxGap);
-            const winnerColor = Number(match.scoreHome) > Number(match.scoreAway) ? theme.accentColor : theme.awayColor;
+            const homeWon = Number(match.scoreHome) > Number(match.scoreAway) ||
+                (Number(match.scoreHome) === Number(match.scoreAway) && Number(match.shootoutScoreHome) > Number(match.shootoutScoreAway));
+            const winnerColor = homeWon ? theme.accentColor : theme.awayColor;
             drawCard(ctx, bx, y + 20, boxW, boxH, { fill: withAlpha(winnerColor, 0.18), radius: 8, stripe: null, border: withAlpha(winnerColor, 0.8) });
-            const label = `${match.scoreHome}:${match.scoreAway}${match.ot ? 'p' : ''}`;
+            const decisionLabel = match.decidedIn === 'OT'
+                ? 'OT'
+                : match.decidedIn === 'SO'
+                    ? 'SN'
+                    : match.ot
+                        ? 'OT/SN'
+                        : '';
+            const label = `${match.scoreHome}:${match.scoreAway}${decisionLabel ? ` ${decisionLabel}` : ''}`;
             drawText(ctx, label, bx + boxW / 2, y + 20 + boxH / 2 + 1, { size: 15, color: theme.textColor, align: 'center', maxWidth: boxW - 6, minSize: 11 });
         });
         y += 66;

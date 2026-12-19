@@ -1,4 +1,5 @@
 const { getStandingsCriteria, rankTeams } = require('./standings');
+const { getMatchPoints } = require('./matchDecision');
 
 function getTeamZone(index, totalTeams, cfg) {
     const pos = index + 1;
@@ -52,7 +53,9 @@ function getRemainingMatchesByTeam(teams, leagueObj, matches, season, liga, esti
     teams.forEach(team => {
         const id = Number(team.id);
         const stats = team.stats?.[season] || {};
-        const played = (stats.wins || 0) + (stats.otWins || 0) + (stats.otLosses || 0) + (stats.losses || 0) + (stats.manualGames || 0);
+        const played = stats.matchesPlayed == null
+            ? (stats.wins || 0) + (stats.otWins || 0) + (stats.otLosses || 0) + (stats.losses || 0) + (stats.manualGames || 0)
+            : stats.matchesPlayed + (stats.manualGames || 0);
         const expectedMatches = Math.max(estimatedMatches, scheduledTotal.get(id) || 0);
         const configuredRemaining = Math.max(0, expectedMatches - played);
         const scheduleComplete = estimatedMatches > 0 && (scheduledTotal.get(id) || 0) >= expectedMatches;
@@ -181,11 +184,33 @@ function compareScenarioTeams(
             case 'regulationWins':
                 return remainingGames
                     ? null
-                    : Number(stats.regulationWins ?? stats.wins) || 0;
+                    : stats.regulationWins == null && stats.wins == null
+                        ? null
+                        : Number(stats.regulationWins ?? stats.wins) || 0;
+            case 'regulationLosses':
+                return remainingGames || (stats.regulationLosses ?? stats.losses) == null
+                    ? null
+                    : Number(stats.regulationLosses ?? stats.losses) || 0;
+            case 'overtimeWins':
+                return remainingGames || stats.overtimeSplitUnavailable || stats.overtimeWins == null
+                    ? null
+                    : Number(stats.overtimeWins) || 0;
+            case 'overtimeLosses':
+                return remainingGames || stats.overtimeSplitUnavailable || stats.overtimeLosses == null
+                    ? null
+                    : Number(stats.overtimeLosses) || 0;
+            case 'shootoutWins':
+                return remainingGames || stats.overtimeSplitUnavailable || stats.shootoutWins == null
+                    ? null
+                    : Number(stats.shootoutWins) || 0;
+            case 'shootoutLosses':
+                return remainingGames || stats.overtimeSplitUnavailable || stats.shootoutLosses == null
+                    ? null
+                    : Number(stats.shootoutLosses) || 0;
             case 'wins':
                 return remainingGames
                     ? null
-                    : (Number(stats.wins) || 0) + (Number(stats.otWins) || 0);
+                    : Number(stats.overallWins ?? (Number(stats.wins) || 0) + (Number(stats.otWins) || 0)) || 0;
             case 'penaltyMinutes':
                 if (remainingGames || stats.penaltyMinutes === undefined ||
                     stats.penaltyMinutes === null || stats.penaltyMinutes === '') return null;
@@ -368,17 +393,10 @@ function calculateScenarioRankBounds(
         const result = match.result;
         const homeGoals = Number(result.scoreHome ?? match.scoreHome);
         const awayGoals = Number(result.scoreAway ?? match.scoreAway);
-        const overtime = Boolean(result.ot ?? match.ot);
-        let homePoints = 1;
-        let awayPoints = 1;
-        if (homeGoals > awayGoals) {
-            homePoints = overtime ? 2 : 3;
-            awayPoints = overtime ? 1 : 0;
-        } else if (awayGoals > homeGoals) {
-            homePoints = overtime ? 1 : 0;
-            awayPoints = overtime ? 2 : 3;
-        }
-        addHeadToHeadPoints(homeId, awayId, homePoints, awayPoints);
+        const homePoints = getMatchPoints(match, true);
+        const awayPoints = getMatchPoints(match, false);
+        if (!homePoints || !awayPoints) return;
+        addHeadToHeadPoints(homeId, awayId, homePoints.points, awayPoints.points);
         addHeadToHeadGoals(homeId, awayId, homeGoals, awayGoals);
     });
 
@@ -759,8 +777,9 @@ function calculateClinchStatusesForGroup(
     return sorted.map((team, index) => {
         const currentZone = getTeamZone(index, sorted.length, zoneConfig);
         const stats = team.stats?.[selectedSeason] || {};
-        const played = (stats.wins || 0) + (stats.otWins || 0) + (stats.otLosses || 0) +
-            (stats.losses || 0) + (stats.manualGames || 0);
+        const played = stats.matchesPlayed == null
+            ? (stats.wins || 0) + (stats.otWins || 0) + (stats.otLosses || 0) + (stats.losses || 0) + (stats.manualGames || 0)
+            : stats.matchesPlayed + (stats.manualGames || 0);
         const remaining = remainingByTeam.get(Number(team.id)) || 0;
         const { minRank, maxRank } = effectiveRankBoundsByTeam.get(Number(team.id));
         const clinchedQF = qfLimit > 0 && maxRank <= qfLimit;
@@ -875,8 +894,9 @@ function calculateCrossGroupClinchStatuses(
     const safeZoneRank = teams.length - relegationLimit;
     return teams.map((team, index) => {
         const stats = team.stats?.[season] || {};
-        const played = (stats.wins || 0) + (stats.otWins || 0) + (stats.otLosses || 0) +
-            (stats.losses || 0) + (stats.manualGames || 0);
+        const played = stats.matchesPlayed == null
+            ? (stats.wins || 0) + (stats.otWins || 0) + (stats.otLosses || 0) + (stats.losses || 0) + (stats.manualGames || 0)
+            : stats.matchesPlayed + (stats.manualGames || 0);
         const remaining = remainingByTeam.get(Number(team.id)) || 0;
         const currentZone = relegationLimit > 0 && index > safeZoneIndex
             ? 'relegation'
