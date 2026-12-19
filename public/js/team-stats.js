@@ -121,7 +121,10 @@
             const response = await fetch(`/api/stats/teams?${query}`, { headers: { Accept: 'application/json' } });
             const payload = await response.json();
             if (requestId !== scopeRequestId) return;
-            if (!response.ok) throw new Error(payload.error || 'Přehled týmů se nepodařilo načíst.');
+            if (!response.ok) {
+                if (feedback) feedback.textContent = payload.error || 'Přehled týmů se nepodařilo načíst.';
+                return;
+            }
             const byId = new Map((payload.teams || []).map(team => [String(team.id), team]));
 
             tables.forEach(table => {
@@ -593,7 +596,12 @@
             const response = await fetch(`/api/stats/teams/${encodeURIComponent(teamId)}?${query}`, { headers: { Accept: 'application/json' } });
             const payload = await response.json();
             if (requestId !== detailRequestId) return;
-            if (!response.ok) throw new Error(payload.error || 'Detail týmu se nepodařilo načíst.');
+            if (!response.ok) {
+                loading.hidden = true;
+                error.textContent = payload.error || 'Detail týmu se nepodařilo načíst.';
+                error.hidden = false;
+                return;
+            }
             title.textContent = payload.team?.name || 'Detail týmu';
             loading.hidden = true;
             appendDetail(payload);

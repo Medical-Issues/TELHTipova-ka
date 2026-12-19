@@ -451,11 +451,6 @@ function getTeamForm(games, teamId) {
             };
         });
 }
-
-function getRecentForm(games, teamId) {
-    return getTeamForm(games, teamId).slice(0, MAX_RECENT_MATCHES);
-}
-
 function getCurrentStreak(form) {
     if (!form.length || form[0].outcome === '?') return null;
     const outcome = form[0].outcome;
