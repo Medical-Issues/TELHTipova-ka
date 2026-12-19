@@ -1311,7 +1311,9 @@ function syncLeagueBranding() {
         ? `<img src="/images/${encodeURIComponent(branding.logo)}" alt="" class="league-branding-content-logo">`
         : '';
     contentBadge.innerHTML = `${logo}<span>${esc(branding.league)}</span><small>Sezóna ${esc(state.season)}</small>`;
-    if (!badge) main.prepend(contentBadge);
+    const sectionHeader = main.querySelector('.section-header');
+    if (sectionHeader) sectionHeader.append(contentBadge);
+    else if (!contentBadge.parentElement) main.prepend(contentBadge);
 }
 
 function render() {
@@ -1322,7 +1324,6 @@ function render() {
         const tips = scopeTips();
         const rows = standings(tips);
         const boards = matchBoards(tips);
-        syncLeagueBranding();
         renderNav(rows);
         renderFilters();
         const view = {
@@ -1337,6 +1338,7 @@ function render() {
             rekordy: () => pageRekordy(rows, boards)
         };
         document.getElementById('stb-view').innerHTML = (view[state.page] || view.prehled)();
+        syncLeagueBranding();
         writeHash();
         const pageTitle = (PAGES.find((page) => page[0] === state.page) || PAGES[0])[1];
         const subjectTitle = state.page === 'hra' && state.subject !== state.user ? state.subject + ' · ' : '';

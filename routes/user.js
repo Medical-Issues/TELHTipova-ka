@@ -95,7 +95,7 @@ router.use((req, res, next) => {
 });
 
 async function applyLeagueBrandingToContent(req, html) {
-    if (req.path === '/history' || req.path === '/statistics') return html;
+    if (['/history', '/statistics', '/faq', '/calendar'].includes(req.path)) return html;
 
     let season = req.query.season;
     let league = req.query.liga;
@@ -128,6 +128,7 @@ async function applyLeagueBrandingToContent(req, html) {
         ? `<img src="/images/${encodeURIComponent(logo)}" alt="" class="league-branding-content-logo">`
         : '';
     const contentBrand = `<div class="league-branding-content">${logoHtml}<span>${safeLeague}</span><small>Sezóna ${safeSeason}</small></div>`;
+    const standaloneContentBrand = contentBrand.replace('class="league-branding-content"', 'class="league-branding-content league-branding-content-standalone"');
     const addBranding = (openingTag, attributes) => {
         let themedTag = openingTag.replace(/>$/, ` ${attributes}>`);
         const styleAttribute = themedTag.match(/\sstyle=(["'])([\s\S]*?)\1/i);
@@ -138,10 +139,21 @@ async function applyLeagueBrandingToContent(req, html) {
         }
         return themedTag;
     };
-    return html
+    const brandedHtml = html
         .replace(/<html\b[^>]*>/i, openingTag => addBranding(openingTag, 'data-league-branding="true"'))
         .replace(/<body\b[^>]*>/i, openingTag => addBranding(openingTag, 'data-league-branding="true"'))
-        .replace(/<main\b[^>]*>/i, openingTag => `${addBranding(openingTag, `data-league-branding="true" data-league-name="${safeLeague}" data-league-season="${safeSeason}"`)}${contentBrand}`);
+        .replace(/<main\b[^>]*>/i, openingTag => addBranding(openingTag, `data-league-branding="true" data-league-name="${safeLeague}" data-league-season="${safeSeason}"`));
+    const mainTag = brandedHtml.match(/<main\b[^>]*>/i);
+    if (!mainTag) return brandedHtml;
+
+    const contentStart = mainTag.index + mainTag[0].length;
+    const beforeContent = brandedHtml.slice(0, contentStart);
+    const afterContent = brandedHtml.slice(contentStart);
+    const sectionHeaderPattern = /<div\b(?=[^>]*\bclass=["'][^"']*\bsection-header\b[^"']*["'])[^>]*>/i;
+    if (sectionHeaderPattern.test(afterContent)) {
+        return beforeContent + afterContent.replace(sectionHeaderPattern, openingTag => `${openingTag}${contentBrand}`);
+    }
+    return beforeContent + standaloneContentBrand + afterContent;
 }
 
 router.use((req, res, next) => {
@@ -198,6 +210,26 @@ async function renderUserHeader({ username, selectedLiga, uniqueLeagues = [], ac
 
                 document.addEventListener('click', (event) => {
                     const target = event.target instanceof Element ? event.target : event.target.parentElement;
+                    const menuToggle = target?.closest('.mobile-nav-toggle');
+                    if (menuToggle) {
+                        const header = menuToggle.closest('.app-header');
+                        const isExpanded = menuToggle.getAttribute('aria-expanded') === 'true';
+                        header?.classList.toggle('is-mobile-menu-open', !isExpanded);
+                        menuToggle.setAttribute('aria-expanded', String(!isExpanded));
+                        menuToggle.setAttribute('aria-label', isExpanded ? 'Otevřít navigaci' : 'Zavřít navigaci');
+                        menuToggle.querySelector('span').textContent = isExpanded ? 'Menu' : 'Zavřít';
+                        return;
+                    }
+
+                    if (target?.closest('.nav-pills a')) {
+                        const header = target.closest('.app-header');
+                        header?.classList.remove('is-mobile-menu-open');
+                        const toggle = header?.querySelector('.mobile-nav-toggle');
+                        toggle?.setAttribute('aria-expanded', 'false');
+                        toggle?.setAttribute('aria-label', 'Otevřít navigaci');
+                        if (toggle) toggle.querySelector('span').textContent = 'Menu';
+                    }
+
                     const trigger = target?.closest('.league-select-trigger');
                     const openDropdown = document.querySelector('.league-select-wrap.is-open');
 
@@ -222,6 +254,17 @@ async function renderUserHeader({ username, selectedLiga, uniqueLeagues = [], ac
                 });
 
                 document.addEventListener('keydown', (event) => {
+                    if (event.key === 'Escape') {
+                        const header = document.querySelector('.app-header.is-mobile-menu-open');
+                        if (header) {
+                            header.classList.remove('is-mobile-menu-open');
+                            const toggle = header.querySelector('.mobile-nav-toggle');
+                            toggle?.setAttribute('aria-expanded', 'false');
+                            toggle?.setAttribute('aria-label', 'Otevřít navigaci');
+                            if (toggle) toggle.querySelector('span').textContent = 'Menu';
+                        }
+                    }
+
                     const dropdown = event.target.closest?.('.league-select-wrap.is-open');
                     if (!dropdown) return;
                     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -290,12 +333,20 @@ async function renderUserHeader({ username, selectedLiga, uniqueLeagues = [], ac
             })();
         </script>
         <div class="header-top">
-            <a href="/?liga=${encodeURIComponent(selectedLiga || '')}" class="brand">
-                <img class="brand-logo-img" src="/images/logo.png" alt="Logo">
-                <div class="brand-title">Tipovačka<span>.</span></div>
-            </a>
+            <div class="header-brand-row">
+                <a href="/?liga=${encodeURIComponent(selectedLiga || '')}" class="brand">
+                    <img class="brand-logo-img" src="/images/logo.png" alt="Logo">
+                    <div class="brand-title">Tipovačka<span>.</span></div>
+                </a>
+                <button type="button" class="mobile-nav-toggle" aria-controls="user-main-navigation" aria-expanded="false" aria-label="Otevřít navigaci">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                        <path d="M4 6h16M4 12h16M4 18h16"></path>
+                    </svg>
+                    <span>Menu</span>
+                </button>
+            </div>
 
-            <nav class="nav-pills">
+            <nav class="nav-pills" id="user-main-navigation" aria-label="Hlavní navigace">
                 <a href="/?liga=${encodeURIComponent(selectedLiga || '')}" class="nav-pill ${activeTab === 'matches' ? 'active' : ''}">Zápasy</a>
                 <a href="/table-tip?liga=${encodeURIComponent(selectedLiga || '')}" class="nav-pill ${activeTab === 'table-tip' ? 'active' : ''}">Základní část</a>
                 <a href="/prestupy?liga=${encodeURIComponent(selectedLiga || '')}" class="nav-pill ${activeTab === 'prestupy' ? 'active' : ''}">Přestupy</a>
