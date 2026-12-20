@@ -1906,6 +1906,7 @@ body.is-navigating main {
     --bg-base: #0c0e14;
     --bg-surface: #141822;
     --bg-card: #1a1f2e;
+    --surface-card: var(--bg-card);
     --bg-card-hover: #22283a;
     --bg-input: #0f121a;
 

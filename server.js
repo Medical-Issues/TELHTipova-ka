@@ -90,11 +90,6 @@ if (DEBUG_NO_IMAGES) {
     });
 }
 
-// Serve static files (CSS, images, etc.)
-app.use(express.static(path.join(__dirname, 'public')));
-app.use('/css', express.static(path.join(__dirname, 'public', 'css')));
-app.use('/js', express.static(path.join(__dirname, 'public', 'js')));
-
 const serveStoredLeagueLogo = createStoredLeagueLogoHandler(filename =>
     LeagueBrandings.findOne({ logo: filename })
 );
@@ -314,6 +309,11 @@ app.get('/manifest.json', (req, res) => {
         ]
     });
 });
+
+// Serve static files after dynamic routes so the PWA manifest is generated here.
+app.use(express.static(path.join(__dirname, 'public')));
+app.use('/css', express.static(path.join(__dirname, 'public', 'css')));
+app.use('/js', express.static(path.join(__dirname, 'public', 'js')));
 
 app.get('/health', (req, res) => {
     const uptime = process.uptime();

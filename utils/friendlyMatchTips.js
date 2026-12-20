@@ -37,7 +37,7 @@ function getFriendlyMatchTipScores(match, users, season, liga) {
     });
 }
 
-function getFriendlyMatchTipLeaderboard(matches, users, season, liga) {
+function getFriendlyMatchTipLeaderboard(matches, users, season) {
     if (!Array.isArray(matches) || !Array.isArray(users)) return [];
 
     const friendlyMatches = matches.filter(match =>

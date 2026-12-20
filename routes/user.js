@@ -24,11 +24,11 @@ const {
 } = require('../utils/leagueBranding');
 const escapeHtml = require('escape-html');
 
-function renderFriendlyTipsLeftPanel(matches, users, season, liga, publicFriendlyTeamIds) {
+function renderFriendlyTipsLeftPanel(matches, users, season, publicFriendlyTeamIds) {
     const visibleMatches = publicFriendlyTeamIds
         ? matches.filter(match => isVisibleFriendlyMatch(match, publicFriendlyTeamIds))
         : matches;
-    const leaderboard = getFriendlyMatchTipLeaderboard(visibleMatches, users, season, liga);
+    const leaderboard = getFriendlyMatchTipLeaderboard(visibleMatches, users, season);
     const tableRows = leaderboard.map((tipper, index) => `
         <tr>
             <td class="rank-cell"><span class="rank-badge rank-${index + 1}">${index + 1}.</span></td>
@@ -1531,7 +1531,7 @@ ${await renderUserHeader({
 <main class="main_page">`;
 
     if (selectedLiga === FRIENDLY_LEAGUE_NAME) {
-        html += renderFriendlyTipsLeftPanel(matches, allUsers, selectedSeason, selectedLiga, publicFriendlyTeamIds);
+        html += renderFriendlyTipsLeftPanel(matches, allUsers, selectedSeason, publicFriendlyTeamIds);
     } else {
         html += await generateLeftPanel(data);
     }
@@ -2443,7 +2443,7 @@ ${await renderUserHeader({
 </div>
 `;
         html += isFriendlyLeague
-            ? renderFriendlyTipsLeftPanel(matches, allUsers, selectedSeason, selectedLiga, publicFriendlyTeamIds)
+            ? renderFriendlyTipsLeftPanel(matches, allUsers, selectedSeason, publicFriendlyTeamIds)
             : await generateLeftPanel(data, true);
         html += `<script>
         const globalStatsData = ${JSON.stringify(userStats)};

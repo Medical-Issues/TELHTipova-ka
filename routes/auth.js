@@ -141,7 +141,7 @@ router.get("/register", async (req, res) => {
     const htmlWithToken = html
         .replace('<input type="hidden" name="_csrf" id="csrfToken" value="">',
             `<input type="hidden" name="_csrf" id="csrfToken" value="${req.session.csrfToken}">`)
-        .replace('__EMAIL_REQUIRED__', emailRequired ? 'required' : '')
+        .replace('__EMAIL_REQUIRED__', String(emailRequired))
         .replace('__EMAIL_OPTIONAL__', emailRequired ? '' : ' (volitelný)');
     res.send(htmlWithToken);
 });
@@ -202,9 +202,12 @@ router.post("/register", express.urlencoded({ extended: true }), registrationLim
             });
             if (emailInUse) return res.redirect('/auth/register?error=email');
 
+            if (!process.env.SMTP_HOST || !process.env.SMTP_FROM) {
+                console.error('[auth] Registrace není nakonfigurována pro ověření e-mailu: SMTP není nakonfigurováno.');
+                return renderErrorHtml(res, 'Registrace momentálně nemůže odeslat ověřovací e-mail. Zkuste to prosím později.', 503);
+            }
             try {
                 publicOrigin = getPublicOrigin();
-                if (!process.env.SMTP_HOST || !process.env.SMTP_FROM) throw new Error('SMTP není nakonfigurováno.');
             } catch (error) {
                 console.error('[auth] Registrace není nakonfigurována pro ověření e-mailu:', error.message);
                 return renderErrorHtml(res, 'Registrace momentálně nemůže odeslat ověřovací e-mail. Zkuste to prosím později.', 503);
@@ -531,9 +534,12 @@ router.post('/forgot-password', forgotPasswordLimiter, async (req, res) => {
     if (!hasValidCsrfToken(req)) return res.status(403).send('Neplatný CSRF token.');
     const email = normalizeEmail(req.body?.email);
     let publicOrigin;
+    if (!process.env.SMTP_HOST || !process.env.SMTP_FROM) {
+        console.error('[auth] Obnova hesla není nakonfigurovaná: SMTP není nakonfigurováno.');
+        return res.status(503).send(renderForgotPasswordPage(req, 'E-mailová obnova není momentálně dostupná. Kontaktujte administrátora.'));
+    }
     try {
         publicOrigin = getPublicOrigin();
-        if (!process.env.SMTP_HOST || !process.env.SMTP_FROM) throw new Error('SMTP není nakonfigurováno.');
     } catch (error) {
         console.error('[auth] Obnova hesla není nakonfigurovaná:', error.message);
         return res.status(503).send(renderForgotPasswordPage(req, 'E-mailová obnova není momentálně dostupná. Kontaktujte administrátora.'));

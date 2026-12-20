@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { buildStatisticsBoard } = require('../utils/statisticsBoard');
+const { FRIENDLY_LEAGUE_NAME } = require('../utils/matchType');
 
 function build(decision) {
     const result = {
@@ -59,14 +60,14 @@ test('statistics board includes friendly-match tips as a separate league', () =>
             username: 'Tester',
             tips: {
                 '2025/26': {
-                    'Přátelský zápas': [{ matchId: 13, winner: 'away' }]
+                    [FRIENDLY_LEAGUE_NAME]: [{ matchId: 13, winner: 'away' }]
                 }
             }
         }],
         matches: [{
             id: 13,
             season: '2025/26',
-            liga: 'Přátelský zápas',
+            liga: FRIENDLY_LEAGUE_NAME,
             isFriendly: true,
             homeTeamId: 1,
             awayTeamId: 2,
@@ -79,6 +80,6 @@ test('statistics board includes friendly-match tips as a separate league', () =>
     });
 
     assert.equal(payload.tips.length, 1);
-    assert.equal(payload.tips[0].league, 'Přátelský zápas');
+    assert.equal(payload.tips[0].league, FRIENDLY_LEAGUE_NAME);
     assert.equal(payload.tips[0].points, 1);
 });

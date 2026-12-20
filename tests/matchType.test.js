@@ -76,7 +76,7 @@ test('friendly tip evaluation handles swapped sides and aggregates evaluated poi
     ];
 
     assert.equal(getFriendlyMatchTipPoints(matches[0], { winner: 'away' }), 1);
-    assert.deepEqual(getFriendlyMatchTipLeaderboard(matches, users, 'season', 'friendly'), [
+    assert.deepEqual(getFriendlyMatchTipLeaderboard(matches, users, 'season'), [
         { username: 'Bob', points: 2, evaluated: 3 },
         { username: 'Alice', points: 1, evaluated: 3 }
     ]);
@@ -112,8 +112,7 @@ test('friendly matches inside a league are scored only in the friendly league', 
         assert.deepEqual(getFriendlyMatchTipLeaderboard(
             [{ id: 12, season: 'season', liga: 'TELH', isFriendly: true, result: { winner: 'home' } }],
             [user],
-            'season',
-            FRIENDLY_LEAGUE_NAME
+            'season'
         ), [{ username: 'Alice', points: 1, evaluated: 1 }]);
     } finally {
         Matches.findAll = originalMatchesFindAll;
