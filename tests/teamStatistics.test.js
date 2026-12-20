@@ -32,6 +32,29 @@ test('builds scoped regular-season summaries with correct home/away and win rate
     assert.equal(away.find(team => team.id === 1).wins, 0);
 });
 
+test('includes manual team bonuses in overall summaries but not in home or away summaries', () => {
+    const matches = [
+        { id: 1, season: '2026/27', liga: 'Liga', homeTeamId: 1, awayTeamId: 2, result: { scoreHome: 2, scoreAway: 1, decidedIn: 'REG' } }
+    ];
+    const bonusesByTeam = { '1': { points: 2, games: 1, gf: 3, ga: 1 } };
+    const all = buildTeamStatisticsOverview(matches, teams, {
+        season: '2026/27', liga: 'Liga', bonusesByTeam
+    });
+    const home = buildTeamStatisticsOverview(matches, teams, {
+        season: '2026/27', liga: 'Liga', scope: 'home', bonusesByTeam
+    });
+    const away = buildTeamStatisticsOverview(matches, teams, {
+        season: '2026/27', liga: 'Liga', scope: 'away', bonusesByTeam
+    });
+
+    assert.deepEqual(
+        (({ points, matchesPlayed, gf, ga, goalDiff, winRate }) => ({ points, matchesPlayed, gf, ga, goalDiff, winRate }))(all.find(team => team.id === 1)),
+        { points: 5, matchesPlayed: 2, gf: 5, ga: 2, goalDiff: 3, winRate: null }
+    );
+    assert.equal(home.find(team => team.id === 1).points, 3);
+    assert.equal(away.find(team => team.id === 1).points, 0);
+});
+
 test('calculates goals per game and combined non-regulation records for detail scopes', () => {
     const matches = [
         { id: 1, season: '2026/27', liga: 'Liga', homeTeamId: 1, awayTeamId: 2, result: { scoreHome: 3, scoreAway: 1, decidedIn: 'REG' } },

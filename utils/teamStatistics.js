@@ -390,7 +390,7 @@ function buildHistoricalAggregate(matches, records) {
     };
 }
 
-function buildTeamStatisticsOverview(matches, teams, { season, liga, scope = 'all' } = {}) {
+function buildTeamStatisticsOverview(matches, teams, { season, liga, scope = 'all', bonusesByTeam = {} } = {}) {
     const { games } = collectTeamGames(matches, { season, liga });
     const regularGames = games.filter(game => !game.isPlayoff);
     const scopedTeams = (Array.isArray(teams) ? teams : []).filter(team =>
@@ -400,11 +400,34 @@ function buildTeamStatisticsOverview(matches, teams, { season, liga, scope = 'al
     const rows = scopedTeams.map(team => {
         const teamId = team.id ?? team.teamId;
         const scopedGames = getGamesForScope(regularGames, teamId, scope);
+        const stats = calculateStats(scopedGames, teamId);
+        if (scope !== 'all') {
+            return {
+                id: teamId,
+                name: team.name || 'Neznámý tým',
+                group: team.group ?? null,
+                ...stats
+            };
+        }
+
+        let bonus = bonusesByTeam[String(teamId)] ?? {};
+        if (typeof bonus === 'number') bonus = { points: bonus };
+        const bonusPoints = Number(bonus?.points) || 0;
+        const bonusGames = Number(bonus?.games) || 0;
+        const gf = (Number(stats.gf) || 0) + (Number(bonus?.gf) || 0);
+        const ga = (Number(stats.ga) || 0) + (Number(bonus?.ga) || 0);
+
         return {
             id: teamId,
             name: team.name || 'Neznámý tým',
             group: team.group ?? null,
-            ...calculateStats(scopedGames, teamId)
+            ...stats,
+            points: stats.points == null ? null : Number(stats.points) + bonusPoints,
+            matchesPlayed: (Number(stats.matchesPlayed) || 0) + bonusGames,
+            gf,
+            ga,
+            goalDiff: gf - ga,
+            winRate: bonusGames > 0 ? null : stats.winRate
         };
     });
 

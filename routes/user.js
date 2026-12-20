@@ -6188,9 +6188,20 @@ router.get('/api/stats/teams', requireLogin, async (req, res) => {
 
         const context = await getTeamStatisticsContext(req);
         if (context.error) return res.status(400).json({ error: context.error });
-        const { season, liga, teams, matches, leagueObj } = context;
+        const { season, liga, teams, matches, leagueObj, bonusesBySeason, statusData } = context;
         const summaryTeams = leagueObj?.isMultigroup ? teams : teams.map(team => ({ ...team, group: null }));
-        const summaries = buildTeamStatisticsOverview(matches, summaryTeams, { season, liga, scope });
+        const summaries = buildTeamStatisticsOverview(matches, summaryTeams, {
+            season,
+            liga,
+            scope,
+            bonusesByTeam: scope === 'all' ? bonusesBySeason?.[season]?.[liga] || {} : {}
+        });
+        if (scope === 'all') {
+            const positions = buildTeamStandingsPositions(teams, matches, season, liga, leagueObj, bonusesBySeason, statusData);
+            summaries.forEach(team => {
+                team.position = positions.get(String(team.id)) ?? team.position;
+            });
+        }
         res.set('Cache-Control', 'private, no-store');
         res.json({ season, liga, scope, teams: summaries });
     } catch (error) {
