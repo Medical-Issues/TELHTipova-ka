@@ -25,9 +25,13 @@
         </div>
         <button class="login_button" type="submit">Přihlásit se ➔</button>
     </form>
+    <p id="registered-msg" style="display:none">Účet byl vytvořen. Ověřovací odkaz jsme poslali na zadaný e-mail; zkontrolujte také složku nevyžádané pošty.</p>
     <p id="error-msg">Špatné přihlašovací údaje.</p>
     <div class="auth-switch">
         Ještě nemáte účet? <a href="/auth/register">Zaregistrujte se</a>
+    </div>
+    <div class="auth-switch">
+        <a href="/auth/forgot-password">Zapomenuté heslo?</a>
     </div>
 </div>
 
@@ -36,6 +40,9 @@
     const params = new URLSearchParams(window.location.search);
     if (params.get('error') === '1') {
         document.getElementById('error-msg').style.display = 'block';
+    }
+    if (params.get('registered') === '1') {
+        document.getElementById('registered-msg').style.display = 'block';
     }
 </script>
 </body>

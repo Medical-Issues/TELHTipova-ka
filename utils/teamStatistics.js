@@ -5,6 +5,7 @@ const {
     getMatchDecisionLabel,
     isLegacyNonRegulation
 } = require('./matchDecision');
+const { isFriendlyMatch } = require('./matchType');
 
 const MAX_RECENT_MATCHES = 10;
 const MAX_HEAD_TO_HEAD_TEAMS = 20;
@@ -69,7 +70,7 @@ function collectTeamGames(matches = [], { season, liga } = {}) {
     const scheduled = [];
 
     (Array.isArray(matches) ? matches : []).forEach(match => {
-        if (!match ||
+        if (!match || isFriendlyMatch(match) ||
             (season != null && String(match.season) !== String(season)) ||
             (liga != null && String(match.liga) !== String(liga))) return;
 

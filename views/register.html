@@ -20,6 +20,10 @@
             <input class="login_input" id="reg-username" type="text" name="username" placeholder="Vyberte si přezdívku" required autocomplete="username">
         </div>
         <div class="input-group">
+            <label class="input-label" for="reg-email">E-mail__EMAIL_OPTIONAL__</label>
+            <input class="login_input" id="reg-email" type="email" name="email" placeholder="vas@email.cz" __EMAIL_REQUIRED__ maxlength="254" autocomplete="email">
+        </div>
+        <div class="input-group">
             <label class="input-label" for="reg-password">Heslo</label>
             <input class="login_input" id="reg-password" type="password" name="password" placeholder="Bezpečné heslo" required autocomplete="new-password">
         </div>
@@ -35,6 +39,9 @@
 <script>
     const params = new URLSearchParams(window.location.search);
     if (params.get('error') === '1') {
+        document.getElementById('error-msg').style.display = 'block';
+    } else if (params.get('error') === 'email') {
+        document.getElementById('error-msg').textContent = 'Zadejte platnou adresu, kterou máte pod kontrolou. Pokud s ní už účet máte, přihlaste se.';
         document.getElementById('error-msg').style.display = 'block';
     }
 </script>

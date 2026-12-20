@@ -69,6 +69,9 @@ const {
 } = require('../utils/leagueBranding');
 const { DECIDED_IN, formatMatchScore, getMatchDecision, getMatchPoints, normalizeResultForStorage, validateMatchResultInput } = require('../utils/matchDecision');
 const { getMatchEditTeamOptions } = require('../utils/matchEditPage');
+const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, ensureFriendlyLeagueEnabled } = require('../utils/matchType');
+const { normalizeSubscriptions, getSubscriptionId, getSubscriptionLabel, findSubscriptionById, buildSubscriptionRemovalUpdate } = require('../utils/notificationSubscriptions');
+const { hasVerifiedEmail, isEmailVerificationExempt, isValidPassword } = require('../utils/accountSecurity');
 
 const leagueLogoUpload = multer({
     storage: multer.memoryStorage(),
@@ -159,10 +162,10 @@ router.get('/', requireAdmin, async (req, res) => {
         : [];
 
     // Získání zveřejněných lig pro vybranou admin sezónu
-    const allowedLeaguesForSeason = allowedLeagues[selectedSeason] || [];
+    const allowedLeaguesForSeason = ensureFriendlyLeagueEnabled(allowedLeagues[selectedSeason] || []);
     
     // Získání lig s přestupy pro vybranou admin sezónu
-    const transferLeaguesForSeason = transferLeagues[selectedSeason] || [];
+    const transferLeaguesForSeason = ensureFriendlyLeagueEnabled(transferLeagues[selectedSeason] || []);
     
     const chosenSeasonValue = chosenSeason;
 
@@ -192,7 +195,10 @@ router.get('/', requireAdmin, async (req, res) => {
         return b1 - a1 || b2 - a2; // Reverse chronological order (newest first)
     });
 
-    const uniqueLeagues = allLeagues.filter(l => leaguesFromLeagues.includes(l));
+    const uniqueLeagues = allLeagues.filter(l =>
+        leaguesFromLeagues.includes(l) || (l === FRIENDLY_LEAGUE_NAME && leaguesFromMatches.includes(l))
+    );
+    const configurableLeagues = allLeagues.filter(l => l !== FRIENDLY_LEAGUE_NAME);
 
     const selectedLiga = escapeHtml(req.query.liga && uniqueLeagues.includes(req.query.liga)
         ? req.query.liga
@@ -324,12 +330,16 @@ router.get('/', requireAdmin, async (req, res) => {
             <form method="POST" action="/admin/leagues/visibility" style="display: flex; flex-direction: column; gap: 10px;">
               <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
               <div class="leagues-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px;">
-                ${allLeagues.map(l => `
+                ${configurableLeagues.map(l => `
                   <label style="display: flex; align-items: center; gap: 6px; font-size: 0.9em;">
                     <input type="checkbox" name="allowedLeagues" value="${l}" ${allowedLeaguesForSeason.includes(l) ? 'checked' : ''}/>
                     <span>${l}</span>
                   </label>
                 `).join('')}
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 0.9em;">
+                  <input type="checkbox" checked disabled />
+                  <span>${FRIENDLY_LEAGUE_NAME} (vždy zapnuto)</span>
+                </label>
               </div>
               <button type="submit" class="btn btn-primary">🔓 Uložit viditelnost</button>
             </form>
@@ -345,12 +355,16 @@ router.get('/', requireAdmin, async (req, res) => {
             <form method="POST" action="/admin/leagues/transfers" style="display: flex; flex-direction: column; gap: 10px;">
               <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
               <div class="leagues-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px;">
-                ${allLeagues.map(l => `
+                ${configurableLeagues.map(l => `
                   <label style="display: flex; align-items: center; gap: 6px; font-size: 0.9em;">
                     <input type="checkbox" name="transferLeagues" value="${l}" ${transferLeaguesForSeason.includes(l) ? 'checked' : ''}/>
                     <span>${l}</span>
                   </label>
                 `).join('')}
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 0.9em;">
+                  <input type="checkbox" checked disabled />
+                  <span>${FRIENDLY_LEAGUE_NAME} (vždy zapnuto)</span>
+                </label>
               </div>
               <button type="submit" class="btn btn-primary">💸 Uložit přestupy</button>
             </form>
@@ -1040,6 +1054,7 @@ router.post('/leagues/visibility', express.urlencoded({ extended: true }), requi
 
     let ligaNames = req.body.allowedLeagues || [];
     if (!Array.isArray(ligaNames)) ligaNames = [ligaNames];
+    ligaNames = ensureFriendlyLeagueEnabled(ligaNames);
 
     // Načtení existujících dat
     const existingData = await AllowedLeagues.findAll() || {};
@@ -1234,13 +1249,18 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
     match.awayTeamId = parseInt(awayTeamId);
     match.datetime = datetime;
     match.season = season;
-    match.isBaraz = req.body.isBaraz === 'on';
+    match.isFriendly = req.body.isFriendly === 'on';
+    match.isBaraz = !match.isFriendly && req.body.isBaraz === 'on';
     if (match.isBaraz && req.body.matchLiga) {
         match.liga = req.body.matchLiga;
     }
-    match.isPlayoff = req.body.isPlayoff === 'on';
+    match.isPlayoff = !match.isFriendly && req.body.isPlayoff === 'on';
     match.postponed = req.body.postponed === 'on';
     match.locked = req.body.locked === 'on';
+
+    if (match.isFriendly) {
+        delete match.bo;
+    }
 
     if (match.isPlayoff && req.body.bo && !isNaN(parseInt(req.body.bo))) {
         match.bo = parseInt(req.body.bo);
@@ -1528,6 +1548,7 @@ router.get('/new/match', requireAdmin, async (req, res) => {
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
         <title>Vytvořit nový zápas</title>
         <link rel="stylesheet" href="/css/styles.css" />
+        <link rel="stylesheet" href="/css/modern-design.css" />
         <link rel="icon" href="/images/logo.png">
         <script>
             // 2. Předáme data týmů z backendu do JS proměnné
@@ -1537,7 +1558,22 @@ router.get('/new/match', requireAdmin, async (req, res) => {
             function toggleBOOptions() {
                 const checkbox = document.getElementById('isPlayoff');
                 const boOptions = document.getElementById('boOptions');
-                boOptions.style.display = checkbox.checked ? 'flex' : 'none';
+                if (checkbox && boOptions) boOptions.style.display = checkbox.checked ? 'flex' : 'none';
+            }
+
+            function toggleFriendlyMatch() {
+                const friendly = document.getElementById('isFriendly');
+                const playoff = document.getElementById('isPlayoff');
+                const baraz = document.getElementById('isBarazCb');
+                if (!friendly || !playoff || !baraz) return;
+                if (friendly.checked) {
+                    playoff.checked = false;
+                    baraz.checked = false;
+                }
+                playoff.disabled = friendly.checked;
+                baraz.disabled = friendly.checked;
+                toggleBOOptions();
+                toggleBarazLiga();
             }
 
             // 3. Funkce pro filtrování
@@ -1612,32 +1648,41 @@ router.get('/new/match', requireAdmin, async (req, res) => {
             }
         </script>
         </head>
-        <body>
+        <body class="admin-management-page admin-match-page">
         <header class="header">
             <div class="header-main">
                 <div class="logo_title"><img height="50" src="/images/logo.png" alt="Logo"><h1 id="title">Tipovačka</h1></div>
                 <div class="header-user">
-                    <a href="/" class="history-btn">← Zpět na hlavní stránku</a>
+                    <a href="/admin" class="history-btn">← Zpět do administrace</a>
                 </div>
             </div>
         </header>
-        <main>
-            <h1>Vytvořit nový zápas</h1>
+        <main class="admin-page-shell admin-page-shell--wide">
+            <div class="admin-page-heading">
+                <div>
+                    <span class="admin-eyebrow">Zápasy · plánování</span>
+                    <h1>Vytvořit nový zápas</h1>
+                    <p>Vyberte týmy a termín utkání, potom nastavte sezónu a případné speciální parametry.</p>
+                </div>
+                <span class="admin-season-chip">Aktuální sezóna ${chosenSeason}</span>
+            </div>
             
-            <div style="margin-bottom: 20px; padding: 10px; background-color: #333; display: inline-flex; align-items: center; gap: 10px;">
-                <label for="leagueFilter" style="color: white; font-weight: bold;">Rychlý filtr ligy:</label>
+            <div class="admin-match-filters">
+                <label for="leagueFilter">Filtrovat týmy podle ligy
                 <select class="league-select" id="leagueFilter" onchange="filterByLeague()">
                     <option value="all">-- Všechny ligy --</option>
                     ${uniqueLeagues.map(l => `<option value="${l}">${l}</option>`).join('')}
                 </select>
-                <div id="groupFilterContainer" style="display: none; margin-left: 10px;">
-                    <label for="groupFilter" style="color: white; font-weight: bold;">Skupina:</label>
+                </label>
+                <div id="groupFilterContainer" style="display: none;">
+                    <label for="groupFilter">Skupina
                     <select class="league-select" id="groupFilter" onchange="filterByGroup()">
                     </select>
+                    </label>
                 </div>
             </div>
 
-            <form style="display: flex; flex-direction: row; gap: 10px; flex-wrap: wrap;" action="/admin/new/match" method="POST">
+            <form class="admin-form-card admin-match-form" action="/admin/new/match" method="POST">
                 <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
                 <label style="display: flex; flex-direction: column" for="homeTeamId">Domácí tým
                     <select class="league-select" style="width: 220px" id="homeTeamId" name="homeTeamId" required>
@@ -1652,10 +1697,17 @@ router.get('/new/match', requireAdmin, async (req, res) => {
                 <label style="display: flex; flex-direction: column" for="datetime">Datum a čas
                     <input class="league-select" style="width: 150px" type="datetime-local" id="datetime" name="datetime" required />
                 </label>
-                <div style="display: flex; align-items: center; gap: 10px; border-left: 2px solid orangered; padding-left: 10px; margin-left: 5px;">
-                    <label style="display: flex; align-items: center; flex-direction: row; gap: 5px; font-weight: bold; color: orangered;">
+                <div class="admin-checkbox-field" style="border-left: 2px solid orangered;">
+                    <label>
                         Zápas je BARÁŽ
                         <input type="checkbox" name="isBaraz" id="isBarazCb" onchange="toggleBarazLiga()" />
+                    </label>
+                </div>
+
+                <div class="admin-checkbox-field">
+                    <label>
+                        Přátelský zápas (nezapočítá se do tabulky ani bodů týmů)
+                        <input type="checkbox" name="isFriendly" id="isFriendly" onchange="toggleFriendlyMatch()" />
                     </label>
                 </div>
 
@@ -1671,8 +1723,8 @@ router.get('/new/match', requireAdmin, async (req, res) => {
                         ${allSeasons.map(s => `<option value="${s}" ${s === chosenSeason ? 'selected' : ''}>${s}</option>`).join('')}
                     </select>
                 </label>
-                <div style="display: flex; align-items: center; gap: 10px;">
-                    <label style="display: flex; align-items: center; flex-direction: row; gap: 5px;">
+                <div class="admin-checkbox-field">
+                    <label>
                         Playoff série
                         <input type="checkbox" name="isPlayoff" id="isPlayoff" onchange="toggleBOOptions()" />
                     </label>
@@ -1686,7 +1738,7 @@ router.get('/new/match', requireAdmin, async (req, res) => {
                                 <option value="9">BO9</option>
                             </select>
                     </div>
-                    <label style="display: flex; align-items: center; flex-direction: row; gap: 5px;">
+                    <label class="admin-checkbox-field">
                     Manuálně uzamčeno pro tipování
                     <input type="checkbox" name="locked" id="locked" />
                     </label>
@@ -1694,7 +1746,7 @@ router.get('/new/match', requireAdmin, async (req, res) => {
                 <button class="action-btn btn" type="submit">Vytvořit zápas</button>
 
             </form>
-            <a href="/admin" class="back-link">← Zpět na správu zápasů</a>
+            <a href="/admin" class="admin-bottom-link">← Zpět na přehled administrace</a>
         </main>
     </body>
 </html>
@@ -1709,7 +1761,7 @@ router.post('/new/match', express.urlencoded({ extended: true }), requireAdmin, 
         return res.status(403).send('Neplatný CSRF token');
     }
     
-    const { homeTeamId, awayTeamId, datetime, season, isPlayoff, bo, locked, matchLiga, isBaraz } = req.body;
+    const { homeTeamId, awayTeamId, datetime, season, isPlayoff, bo, locked, matchLiga, isBaraz, isFriendly } = req.body;
 
     let matches = await Matches.findAll();
     const teams = (await Teams.findAll()).filter(t => t.active === true && t.season === season);
@@ -1723,7 +1775,8 @@ router.post('/new/match', express.urlencoded({ extended: true }), requireAdmin, 
     }
 
     // Pokud to JE baráž a admin vybral ligu, použijeme ji, jinak použijeme default
-    const isBarazBool = isBaraz === 'on';
+    const isFriendlyBool = isFriendly === 'on';
+    const isBarazBool = !isFriendlyBool && isBaraz === 'on';
     const finalLiga = (isBarazBool && matchLiga) ? matchLiga : defaultLiga;
 
     const maxId = matches.reduce((max, m) => Math.max(max, m.id), 0);
@@ -1734,13 +1787,14 @@ router.post('/new/match', express.urlencoded({ extended: true }), requireAdmin, 
         datetime,
         liga: finalLiga,
         season,
-        isPlayoff: isPlayoff === 'on',
+        isFriendly: isFriendlyBool,
+        isPlayoff: !isFriendlyBool && isPlayoff === 'on',
         isBaraz: isBarazBool,
         locked: locked === 'on'
     };
     // ... zbytek kódu zůstává stejný ...
 
-    if (isPlayoff === 'on' && bo) {
+    if (newMatch.isPlayoff && bo) {
         newMatch.bo = parseInt(bo);
     }
 
@@ -1751,10 +1805,12 @@ router.post('/new/match', express.urlencoded({ extended: true }), requireAdmin, 
     await Matches.replaceAll(matches);
 
     // Automatická kontrola playoff podle locked pozic
-    await checkAndCreatePlayoffMatches(season, finalLiga);
-    await checkAndPropagateWinners(season, finalLiga);
+    if (!isFriendlyBool) {
+        await checkAndCreatePlayoffMatches(season, finalLiga);
+        await checkAndPropagateWinners(season, finalLiga);
+    }
     
-    await logAdminAction(req.session.user, "NOVÝ_ZÁPAS", `Vytvořen nový zápas: ${homeTeam.name} vs ${awayTeam.name} (${finalLiga}, ${season}) - Playoff: ${isPlayoff === 'on'}, BO: ${bo || 'N/A'}, Locked: ${locked === 'on'}, Baráž: ${isBarazBool}`, 'match', newMatch.id, req, 'info', true);
+    await logAdminAction(req.session.user, "NOVÝ_ZÁPAS", `Vytvořen nový zápas: ${homeTeam.name} vs ${awayTeam.name} (${finalLiga}, ${season}) - Přátelský: ${isFriendlyBool}, Playoff: ${newMatch.isPlayoff}, BO: ${bo || 'N/A'}, Locked: ${locked === 'on'}, Baráž: ${isBarazBool}`, 'match', newMatch.id, req, 'info', true);
     res.redirect(`/admin?liga=${encodeURIComponent(finalLiga)}&season=${encodeURIComponent(season)}`);
 });
 
@@ -1782,20 +1838,28 @@ router.get('/new/team', requireAdmin, async (req, res) => {
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
         <title>Vytvořit nový tým</title>
         <link rel="stylesheet" href="/css/styles.css" />
+        <link rel="stylesheet" href="/css/modern-design.css" />
         <link rel="icon" href="/images/logo.png">
     </head>
-    <body>
+    <body class="admin-management-page admin-team-page">
     <header class="header">
         <div class="header-main">
             <div class="logo_title"><img class="image_logo" src="/images/logo.png" alt="Logo"><h1 id="title">Tipovačka</h1></div>
             <div class="header-user">
-                <a href="/" class="history-btn">← Zpět na hlavní stránku</a>
+                <a href="/admin" class="history-btn">← Zpět do administrace</a>
             </div>
         </div>
     </header>
-    <main>
-    <h1>Vytvořit nový tým</h1>
-    <form style="display: flex; flex-direction: row; gap: 10px" method="POST" action="/admin/new/team?_csrf=${req.session.csrfToken || ''}" enctype="multipart/form-data">
+    <main class="admin-page-shell">
+    <div class="admin-page-heading">
+      <div>
+        <span class="admin-eyebrow">Soupiska · nový záznam</span>
+        <h1>Vytvořit nový tým</h1>
+        <p>Doplňte název, ligu a skupinu. Logo můžete nahrát ze zařízení nebo vybrat z galerie.</p>
+      </div>
+      <span class="admin-season-chip">Sezóna ${selectedSeason}</span>
+    </div>
+    <form class="admin-form-card admin-team-form" method="POST" action="/admin/new/team?_csrf=${req.session.csrfToken || ''}" enctype="multipart/form-data">
       <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
       <label style="display: flex; flex-direction: column;">Název týmu: <input style="width: 220px" class="league-select" autocomplete="off" type="text" name="name" required></label>
       <label style="display: flex; flex-direction: column;">Logo týmu:
@@ -1820,10 +1884,10 @@ router.get('/new/team', requireAdmin, async (req, res) => {
       <input style="width: 220px" class="league-select" autocomplete="off" type="text" name="aliases" placeholder="např. Vítkovice, HC Vítkovice">
       <small style="color: gray; font-size: 0.8em;">Oddělte čárkou</small>
     </label>
-    <label style="display: flex; flex-direction: row; align-items: center">Aktivní tým <input type="checkbox" name="active" checked></label>
+    <label class="admin-checkbox-field">Aktivní tým <input type="checkbox" name="active" checked></label>
     <button class="action-btn btn" type="submit">Vytvořit tým</button>
     </form>
-    <a href="/admin" class="back-link">← Zpět na správu zápasů</a>
+    <a href="/admin" class="admin-bottom-link">← Zpět na přehled administrace</a>
     </main>
     </body>
     <script>
@@ -1839,8 +1903,8 @@ router.get('/new/team', requireAdmin, async (req, res) => {
         groupSelect.innerHTML = '';
         for (let i = 0; i < count; i++) {
             const option = document.createElement('option');
-            option.value = String(i++);
-            option.textContent = 'Skupina ' + String.fromCharCode(65+i);
+            option.value = String(i + 1);
+            option.textContent = 'Skupina ' + String.fromCharCode(65 + i);
             groupSelect.appendChild(option);
         }
     }
@@ -2039,7 +2103,7 @@ router.get('/edit/:id', requireAdmin, async (req, res) => {
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Upravit zápas #${match.id}</title>
   <link rel="stylesheet" href="/css/styles.css" />
-  <link rel="stylesheet" href="/css/admin-match-edit.css" />
+  <link rel="stylesheet" href="/css/modern-design.css" />
   <link rel="icon" href="/images/logo.png">
   <script>
     function toggleBOInput() {
@@ -2080,7 +2144,26 @@ router.get('/edit/:id', requireAdmin, async (req, res) => {
         const scores = document.getElementById('shootout-score-fields');
         if (decision && scores) scores.style.display = decision.value === 'SO' ? 'flex' : 'none';
     }
+    function toggleFriendlyMatchEdit() {
+        const friendly = document.getElementById('isFriendlyEdit');
+        const playoff = document.getElementById('isPlayoff');
+        const baraz = document.getElementById('isBarazCbEdit');
+        if (!friendly || !playoff || !baraz) return;
+        if (friendly.checked) {
+            playoff.checked = false;
+            baraz.checked = false;
+        }
+        playoff.disabled = friendly.checked;
+        baraz.disabled = friendly.checked;
+        toggleBOInput();
+        toggleBarazLigaEdit();
+    }
     window.addEventListener('DOMContentLoaded', () => {
+        const friendlyCheckbox = document.getElementById('isFriendlyEdit');
+        if (friendlyCheckbox) {
+            friendlyCheckbox.addEventListener('change', toggleFriendlyMatchEdit);
+            toggleFriendlyMatchEdit();
+        }
         if (document.body.classList.contains('match-edit-page')) return;
         toggleBOInput();
         toggleShootoutScores();
@@ -2219,7 +2302,7 @@ router.get('/edit/:id', requireAdmin, async (req, res) => {
       <div class="match-edit-badges">
         <span class="match-edit-badge is-highlighted">${escapeHtml(match.liga || 'Bez ligy')}</span>
         <span class="match-edit-badge">Sezóna ${escapeHtml(selectedSeason || 'neurčena')}</span>
-        <span class="match-edit-badge">${match.isPlayoff ? 'Playoff' : 'Základní část'}</span>
+        <span class="match-edit-badge">${isFriendlyMatch(match) ? 'Přátelský zápas' : match.isPlayoff ? 'Playoff' : 'Základní část'}</span>
       </div>
     </div>
     <button class="match-edit-button" type="button" data-open-result-help>Nápověda k výsledku</button>
@@ -2249,6 +2332,7 @@ router.get('/edit/:id', requireAdmin, async (req, res) => {
         </label>
       </div>
       <div class="match-edit-toggle-list">
+        <label class="match-edit-toggle" for="isFriendlyEdit"><input type="checkbox" id="isFriendlyEdit" name="isFriendly" ${isFriendlyMatch(match) ? 'checked' : ''} ${match.isPlayoff ? 'disabled' : ''}><span><strong>Přátelský zápas</strong><small>Nezapočítá se do tabulky, týmových bodů ani playoff; zobrazí se jako přátelské utkání.</small></span></label>
         <label class="match-edit-toggle" for="isBarazCbEdit"><input type="checkbox" id="isBarazCbEdit" name="isBaraz" ${match.isBaraz ? 'checked' : ''}><span><strong>Baráž</strong><small>Utkání se zobrazí v kontextu vybrané ligy.</small></span></label>
         <label class="match-edit-toggle" for="isPlayoff"><input type="checkbox" id="isPlayoff" name="isPlayoff" ${match.isPlayoff ? 'checked' : ''}><span><strong>Playoff</strong><small>Umožní nastavit sérii a její jednotlivá utkání.</small></span></label>
         <label class="match-edit-toggle" for="postponed"><input type="checkbox" id="postponed" name="postponed" ${match.postponed ? 'checked' : ''}><span><strong>Odložený zápas</strong><small>Označí zápas jako odložený.</small></span></label>
@@ -5163,16 +5247,32 @@ router.get('/leagues/manage', requireAdmin, async (req, res) => {
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
         <title>Správa lig</title>
         <link rel="stylesheet" href="/css/styles.css">
+        <link rel="stylesheet" href="/css/modern-design.css">
         <link rel="icon" href="/images/logo.png">
     </head>
-    <body>
-        <h1>Správa lig (pro sezónu: ${selectedSeason})</h1>
+    <body class="admin-management-page admin-leagues-page">
+        <header class="admin-page-topbar">
+            <div class="admin-page-topbar-inner">
+                <a class="admin-page-brand" href="/admin"><img src="/images/logo.png" alt=""> Administrace</a>
+                <a class="admin-back-link" href="/admin">← Zpět do přehledu</a>
+            </div>
+        </header>
+        <main class="admin-page-shell admin-page-shell--wide">
+        <div class="admin-page-heading">
+            <div>
+                <span class="admin-eyebrow">Soutěže · konfigurace</span>
+                <h1>Správa lig</h1>
+                <p>Nastavení soutěží, formátů playoff, uzamčení tipování a stavu základní části.</p>
+            </div>
+            <span class="admin-season-chip">Sezóna ${selectedSeason}</span>
+        </div>
         
-        <h2>Přidat novou ligu</h2>
-        <form method="POST" action="/admin/leagues/manage">
+        <section class="admin-form-card">
+        <h2 class="admin-league-create-title">Přidat novou ligu</h2>
+        <form class="admin-league-create" method="POST" action="/admin/leagues/manage">
              <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
              <label>Nová liga: <input type="text" class="league-select" name="newLeague[ligaName]" required style="width: 200px;"></label>
-             <label style="display: flex; align-items: center; gap: 10px;">Více skupin: <input type="checkbox" id="multiGroupCheckbox" name="newLeague[multigroup]" onchange="toggleGroupInput()"></label>
+             <label class="admin-multigroup-label" style="display: flex; align-items: center; gap: 10px;">Více skupin: <input type="checkbox" id="multiGroupCheckbox" name="newLeague[multigroup]" onchange="toggleGroupInput()"></label>
              <label id="groupCountLabel" style="display:none; gap: 10px;">Počet skupin: <input type="number" class="league-select" min="1" max="10" id="groupCount" name="newLeague[groupCount]"></label>
              <label>Max zápasů: <input type="number" min="1" class="league-select" name="newLeague[maxMatches]" required></label>
              <label>Čtvrtfinále: <input type="number" min="0" class="league-select" name="newLeague[quarterfinal]" value="4"></label>
@@ -5191,9 +5291,12 @@ router.get('/leagues/manage', requireAdmin, async (req, res) => {
              <button class="action-btn edit-btn" type="submit">Přidat</button>
         </form>
 
-        <h2>Seznam lig v sezóně ${selectedSeason}</h2>
-        <ul>
-            ${seasonLeagues.map((l, lIndex) => {
+        <div class="admin-league-section-title">
+            <h2>Ligy v této sezóně</h2>
+            <span>${seasonLeagues.length} ${seasonLeagues.length === 1 ? 'soutěž' : seasonLeagues.length >= 2 && seasonLeagues.length <= 4 ? 'soutěže' : 'soutěží'}</span>
+        </div>
+        <ul class="admin-league-list">
+            ${seasonLeagues.length ? seasonLeagues.map((l, lIndex) => {
         // Načtení dat ligy
         let isFinished = false;
         let lockedStatus = false;
@@ -5210,7 +5313,7 @@ router.get('/leagues/manage', requireAdmin, async (req, res) => {
         // GENERUJEME HTML PRO SKUPINOVÉ ZÁMKY A ČASOVAČE
         let groupLocksHTML = '';
         if (l.isMultigroup && l.groupCount > 0) {
-            groupLocksHTML += '<div style="flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 15px; margin-left: 20px; margin-top: 5px; padding-top:5px; border-top:1px dotted #444;">';
+            groupLocksHTML += '<div class="admin-league-group-locks" style="flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 15px; margin-left: 20px; margin-top: 5px; padding-top:5px; border-top:1px dotted #444;">';
             for (let i = 1; i <= l.groupCount; i++) {
                 const gKey = String(i);
                 const gLabel = `Skupina ${String.fromCharCode(64 + i)}`;
@@ -5250,9 +5353,9 @@ router.get('/leagues/manage', requireAdmin, async (req, res) => {
         }
 
         return `
-                <li style="margin-bottom: 10px; border-bottom: 1px solid #333; padding-bottom: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;">
+                <li class="admin-league-card" style="margin-bottom: 10px; border-bottom: 1px solid #333; padding-bottom: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;">
                     
-                    <form method="POST" action="/admin/leagues/update" style="display:flex; flex-wrap: wrap; align-items:center; gap:10px; width: 100%;">
+                    <form class="admin-league-main-form" method="POST" action="/admin/leagues/update" style="display:flex; flex-wrap: wrap; align-items:center; gap:10px; width: 100%;">
                         <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
                         <input type="hidden" name="leagueIndex" value="${lIndex}">
                         <input type="hidden" name="originalLeagueName" value="${l.name || ''}">
@@ -5308,7 +5411,7 @@ router.get('/leagues/manage', requireAdmin, async (req, res) => {
                         <button class="action-btn edit-btn" type="submit" style="margin-left: auto;">Uložit změny</button>
                     </form>
 
-                    <div style="display: flex; gap: 15px; width: 100%; align-items: center; justify-content: flex-end; margin-top: 5px;">
+                    <div class="admin-league-actions" style="display: flex; gap: 15px; width: 100%; align-items: center; justify-content: flex-end; margin-top: 5px;">
                         <form method="POST" action="/admin/toggle-table-tips-lock" style="display:inline-flex;">
                             <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
                             <input type="hidden" name="season" value="${selectedSeason}">
@@ -5348,10 +5451,11 @@ router.get('/leagues/manage', requireAdmin, async (req, res) => {
                     ${groupLocksHTML}
 
                 </li>`;
-    }).join('')}
+    }).join('') : '<li class="admin-league-card admin-league-empty">Pro tuto sezónu zatím nejsou vytvořené žádné ligy.</li>'}
         </ul>
 
-        <a href="/admin">← Zpět na hlavní stránku</a>
+        <a class="admin-bottom-link" href="/admin">← Zpět na přehled administrace</a>
+        </main>
 
         <script>
             function toggleGroupInput() {
@@ -6525,6 +6629,7 @@ router.post('/leagues/transfers', express.urlencoded({ extended: true }), requir
 
     let ligaNames = req.body.transferLeagues || [];
     if (!Array.isArray(ligaNames)) ligaNames = [ligaNames];
+    ligaNames = ensureFriendlyLeagueEnabled(ligaNames);
 
     // Načtení existujících dat
     const existingData = await TransferLeagues.findAll() || {};
@@ -8963,8 +9068,17 @@ router.get('/broadcast-ping', requireAdmin, async (req, res) => {
     }
 });
 router.get('/users', requireAdmin, async (req, res) => {
-    // Načtení z MongoDB
-    const users = await Users.findAll();
+    const [users, settingsData] = await Promise.all([Users.findAll(), Settings.findAll()]);
+    const userList = (Array.isArray(users) ? users : []).filter(Boolean);
+    const adminCount = userList.filter(user => user.role === 'admin').length;
+    const notificationCount = userList.filter(user => user.subscriptions?.length > 0 || user.subscription).length;
+    const emailRequired = settingsData?.emailRequired !== false;
+    const createNotice = req.query.created === '1'
+        ? '<p class="admin-users-create-notice">Účet bez e-mailu byl vytvořen. Obnova hesla e-mailem pro něj není dostupná.</p>'
+        : '';
+    const emailRequirementNotice = req.query.emailRequirementSaved === '1'
+        ? '<p class="admin-users-create-notice">Nastavení povinnosti e-mailu bylo uloženo.</p>'
+        : '';
 
     let html = `
     <!DOCTYPE html>
@@ -8973,49 +9087,221 @@ router.get('/users', requireAdmin, async (req, res) => {
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
         <link rel="stylesheet" href="/css/styles.css">
+        <link rel="stylesheet" href="/css/modern-design.css">
         <link rel="icon" href="/images/logo.png">
         <title>Správa uživatelů</title>
     </head>
-    <body class="usersite">
-        <main class="admin_site">
-            <h1>Správa uživatelů</h1>
-            <table class="admin-table" style="width:100%; border-collapse: collapse; margin-top: 20px; color: white;">
+    <body class="usersite admin-management-page admin-users-page">
+        <header class="admin-page-topbar">
+            <div class="admin-page-topbar-inner">
+                <a class="admin-page-brand" href="/admin"><img src="/images/logo.png" alt=""> Administrace</a>
+                <a class="admin-back-link" href="/admin">← Zpět do přehledu</a>
+            </div>
+        </header>
+        <main class="admin-page-shell admin-page-shell--wide">
+            <div class="admin-page-heading">
+                <div>
+                    <span class="admin-eyebrow">Účty · oprávnění</span>
+                    <h1>Správa uživatelů</h1>
+                    <p>Spravujte přístup a účty. Mazání uživatele odstraní také jeho tipy.</p>
+                </div>
+            </div>
+            ${createNotice}
+            ${emailRequirementNotice}
+            <section class="admin-users-summary" aria-label="Souhrn uživatelů">
+                <div class="admin-users-summary-card"><span>Celkem účtů</span><strong>${userList.length}</strong></div>
+                <div class="admin-users-summary-card"><span>Administrátoři</span><strong>${adminCount}</strong></div>
+                <div class="admin-users-summary-card"><span>S aktivními notifikacemi</span><strong>${notificationCount}</strong></div>
+            </section>
+            <section class="admin-users-panel admin-users-create-panel" aria-labelledby="email-requirement-title">
+                <h2 id="email-requirement-title">Povinnost e-mailu</h2>
+                <p class="admin-users-create-note">Když je e-mail povinný, nové registrace ho musí zadat a ověřit a stávající uživatelé bez ověření jsou zablokováni. Účty vytvořené správcem bez e-mailu zůstávají výjimkou.</p>
+                <form class="admin-users-create-form" method="POST" action="/admin/users/email-requirement">
+                    <input type="hidden" name="_csrf" value="${escapeHtml(req.session.csrfToken || '')}">
+                    <label>Požadavek na e-mail
+                        <select name="emailRequired">
+                            <option value="true" ${emailRequired ? 'selected' : ''}>E-mail a ověření jsou povinné</option>
+                            <option value="false" ${emailRequired ? '' : 'selected'}>E-mail není povinný</option>
+                        </select>
+                    </label>
+                    <button class="admin-user-edit-submit" type="submit">Uložit nastavení</button>
+                </form>
+            </section>
+            <section class="admin-users-panel admin-users-create-panel" aria-labelledby="create-user-title">
+                <h2 id="create-user-title">Vytvořit účet bez e-mailu</h2>
+                <p class="admin-users-create-note">Účet vytvořený zde nemusí ověřovat e-mail. Obnovu zapomenutého hesla bude muset řešit administrátor.</p>
+                <form class="admin-users-create-form" method="POST" action="/admin/users/create">
+                    <input type="hidden" name="_csrf" value="${escapeHtml(req.session.csrfToken || '')}">
+                    <label>Uživatelské jméno<input type="text" name="username" autocomplete="off" maxlength="50" required></label>
+                    <label>Počáteční heslo<input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+                    <button class="admin-user-edit-submit" type="submit">Vytvořit účet</button>
+                </form>
+            </section>
+            <section class="admin-users-panel" aria-label="Seznam uživatelů">
+                <div class="admin-users-toolbar">
+                    <label for="userSearch">Vyhledat účet
+                        <input id="userSearch" type="search" autocomplete="off" placeholder="Začněte psát uživatelské jméno…">
+                    </label>
+                    <p id="userResultCount">${userList.length} ${userList.length === 1 ? 'účet' : userList.length >= 2 && userList.length <= 4 ? 'účty' : 'účtů'}</p>
+                </div>
+                <div class="admin-users-table-wrap">
+            <table class="admin-table admin-users-table">
                 <thead>
-                    <tr style="background: #fb6a18; color: black;">
-                        <th style="padding: 12px; text-align: left;">Uživatel</th>
-                        <th style="padding: 12px; text-align: center;">Role</th>
-                        <th style="padding: 12px; text-align: center;">Notifikace</th>
-                        <th style="padding: 12px; text-align: right;">Akce</th>
+                    <tr>
+                        <th scope="col">Uživatel</th>
+                        <th scope="col">E-mail / ověření</th>
+                        <th scope="col">Role</th>
+                        <th scope="col">Notifikace</th>
+                        <th scope="col">Akce</th>
                     </tr>
                 </thead>
                 <tbody>
-                    ${users.map(user => `
-                        <tr style="border-bottom: 1px solid #444;">
-                            <td style="padding: 12px;"><strong>${user.username}</strong></td>
-                            <td style="padding: 12px; text-align: center;">
-                                <span style="color: ${user.role === 'admin' ? 'red' : 'lightgreen'}; font-weight: bold;">
-                                    ${user.role === 'admin' ? 'Administrátor' : 'Uživatel'}
-                                </span>
-                            </td>
-                            <td style="padding: 12px; text-align: center;">${(user.subscriptions?.length > 0 || user.subscription) ? '🔔' : '❌'}</td>
-                            <td style="padding: 12px; text-align: right;">
-                                <a href="/admin/users/edit/${encodeURIComponent(user.username)}" class="btn-edit" style="background: orange; color: black; padding: 5px 10px; text-decoration: none; font-weight: bold;">Upravit</a>
-                                
-                                <form method="POST" action="/admin/users/delete" style="display:inline;" onsubmit="return confirm('OPRAVDU SMAZAT? Tato akce provede HLOUBKOVÉ smazání všech tipů uživatele ${user.username}!');">
+                    ${userList.length ? userList.map(user => {
+                        const username = String(user.username ?? '');
+                        const isAdmin = user.role === 'admin';
+                        const subscriptions = normalizeSubscriptions(user);
+                        const hasNotifications = subscriptions.length > 0;
+                        const isCurrentUser = username === req.session.user;
+                        const email = typeof user.email === 'string' ? user.email : '';
+                        const pendingEmail = typeof user.emailChange?.email === 'string' ? user.emailChange.email : '';
+                        const verifiedEmail = hasVerifiedEmail(user);
+                        const emailStatus = verifiedEmail
+                            ? 'Ověřený'
+                            : pendingEmail
+                                ? 'Čeká na ověření'
+                                : email
+                                    ? 'Neověřený'
+                                    : !emailRequired || isEmailVerificationExempt(user)
+                                        ? 'E-mail není vyžadován'
+                                        : 'Bez e-mailu';
+                        const emailSearch = [email, pendingEmail].filter(Boolean).join(' ');
+                        return `
+                        <tr data-user-search="${escapeHtml(`${username} ${emailSearch}`.toLocaleLowerCase('cs'))}">
+                            <td><span class="admin-user-name">${escapeHtml(username)}</span>${isCurrentUser ? ' <span class="admin-role-badge">Vy</span>' : ''}</td>
+                            <td class="admin-users-email">${email ? `<div>${escapeHtml(email)}</div>` : '<span class="admin-users-email-empty">—</span>'}${pendingEmail ? `<small>Čeká na ověření: ${escapeHtml(pendingEmail)}</small>` : ''}<span class="admin-notification-badge ${verifiedEmail ? 'admin-notification-badge--enabled' : ''}">${emailStatus}</span></td>
+                            <td><span class="admin-role-badge ${isAdmin ? 'admin-role-badge--admin' : ''}">${isAdmin ? 'Administrátor' : 'Uživatel'}</span></td>
+                            <td><span class="admin-notification-badge ${hasNotifications ? 'admin-notification-badge--enabled' : ''}" aria-label="${hasNotifications ? 'Notifikace zapnuté' : 'Bez notifikací'}">${hasNotifications ? `${subscriptions.length} zařízení` : 'Vypnuté'}</span>${hasNotifications ? `<details><summary>Spravovat odběry</summary><div class="admin-user-subscription-list">${subscriptions.map(subscription => `<div><span>${escapeHtml(getSubscriptionLabel(subscription))}</span><form method="POST" action="/admin/users/${encodeURIComponent(username)}/subscriptions/${getSubscriptionId(subscription)}/remove" onsubmit="return confirm('Odebrat tento odběr? Zařízení už nebude dostávat push notifikace.')"><input type="hidden" name="_csrf" value="${escapeHtml(req.session.csrfToken || '')}"><button type="submit">Odebrat</button></form></div>`).join('')}</div></details>` : ''}</td>
+                            <td>
+                                <div class="admin-users-actions">
+                                <a href="/admin/users/edit/${encodeURIComponent(username)}" class="admin-edit-user">Upravit</a>
+                                <form method="POST" action="/admin/users/delete" onsubmit="return confirm('Opravdu smazat tento účet a všechny jeho tipy?');">
                                     <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
-                                    <input type="hidden" name="usernameToDelete" value="${user.username}">
-                                    <button type="submit" style="background: red; color: white; border: none; padding: 5px 10px; cursor: pointer; font-weight: bold;">Smazat</button>
+                                    <input type="hidden" name="usernameToDelete" value="${escapeHtml(username)}">
+                                    <button class="admin-delete-user" type="submit" ${isCurrentUser ? 'disabled title="Vlastní účet nelze smazat"' : ''}>Smazat</button>
                                 </form>
+                                </div>
                             </td>
                         </tr>
-                    `).join('')}
+                    `;
+                    }).join('') : '<tr><td class="admin-users-empty" colspan="5">Zatím zde nejsou žádné uživatelské účty.</td></tr>'}
                 </tbody>
             </table>
-            <br>
-            <a href="/admin" style="color: #fb6a18; font-weight: bold;">← Zpět do hlavního Adminu</a>
+                </div>
+                <div id="userSearchEmpty" class="admin-users-no-results" hidden>Žádnému účtu neodpovídá zadané hledání.</div>
+            </section>
+            <a class="admin-bottom-link" href="/admin">← Zpět do administrace</a>
         </main>
+        <script>
+            const userSearch = document.getElementById('userSearch');
+            const userRows = Array.from(document.querySelectorAll('.admin-users-table tbody tr[data-user-search]'));
+            const userSearchEmpty = document.getElementById('userSearchEmpty');
+            const userResultCount = document.getElementById('userResultCount');
+            userSearch.addEventListener('input', () => {
+                const query = userSearch.value.trim().toLocaleLowerCase('cs');
+                let visibleCount = 0;
+                userRows.forEach(row => {
+                    const visible = row.dataset.userSearch.includes(query);
+                    row.hidden = !visible;
+                    if (visible) visibleCount++;
+                });
+                userSearchEmpty.hidden = visibleCount > 0 || userRows.length === 0;
+                userResultCount.textContent = query
+                    ? visibleCount + (visibleCount === 1 ? ' účet nalezen' : visibleCount >= 2 && visibleCount <= 4 ? ' účty nalezeny' : ' účtů nalezeno')
+                    : '${userList.length} ${userList.length === 1 ? 'účet' : userList.length >= 2 && userList.length <= 4 ? 'účty' : 'účtů'}';
+            });
+        </script>
     </body></html>`;
     res.send(html);
+});
+
+router.post('/users/create', express.urlencoded({ extended: true }), requireAdmin, async (req, res) => {
+    if (!req.body._csrf || req.body._csrf !== req.session.csrfToken) {
+        return res.status(403).send('Neplatný CSRF token.');
+    }
+
+    const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
+    const password = req.body.password;
+    if (!username || username.length > 50) {
+        return res.status(400).send('Uživatelské jméno musí mít 1 až 50 znaků.');
+    }
+    if (!isValidPassword(password)) {
+        return res.status(400).send('Heslo musí mít alespoň 8 znaků a nejvýše 72 bajtů.');
+    }
+
+    try {
+        if (await Users.findOne({ username })) {
+            return res.status(409).send('Uživatel s tímto jménem už existuje.');
+        }
+
+        const collection = await Users.getCollection();
+        await collection.insertOne({
+            username,
+            password: await bcrypt.hash(password, 10),
+            role: 'user',
+            correct: 0,
+            total: 0,
+            emailVerificationExempt: true,
+            createdAt: new Date()
+        });
+        await logAdminAction(req.session.user, 'VYTVOŘENÍ_UŽIVATELE', `Vytvořen účet bez e-mailu: ${username}`, 'admin', null, req);
+        res.redirect('/admin/users?created=1');
+    } catch (error) {
+        console.error('Chyba při vytváření uživatele bez e-mailu:', error);
+        await logAdminAction(req.session.user, 'CHYBA_VYTVOŘENÍ_UŽIVATELE', `Nepodařilo se vytvořit účet bez e-mailu: ${username}`, 'admin', null, req, 'error', false);
+        res.status(500).send('Účet se nepodařilo vytvořit. Zkuste to prosím znovu.');
+    }
+});
+
+router.post('/users/email-requirement', express.urlencoded({ extended: true }), requireAdmin, async (req, res) => {
+    if (!req.body._csrf || req.body._csrf !== req.session.csrfToken) {
+        return res.status(403).send('Neplatný CSRF token.');
+    }
+    if (req.body.emailRequired !== 'true' && req.body.emailRequired !== 'false') {
+        return res.status(400).send('Neplatná hodnota nastavení povinnosti e-mailu.');
+    }
+
+    const emailRequired = req.body.emailRequired === 'true';
+    try {
+        const collection = await Settings.getCollection();
+        await collection.updateOne({}, { $set: { emailRequired, updatedAt: new Date() } }, { upsert: true });
+        await logAdminAction(req.session.user, 'ZMĚNA_POVINNOSTI_EMAILU', `Povinnost e-mailu ${emailRequired ? 'zapnuta' : 'vypnuta'}`, 'admin', null, req);
+    } catch (error) {
+        console.error('Nastavení povinnosti e-mailu se nepodařilo uložit:', error);
+        return res.status(500).send('Nastavení se nepodařilo uložit. Zkuste to prosím znovu.');
+    }
+    res.redirect('/admin/users?emailRequirementSaved=1');
+});
+
+router.post('/users/:username/subscriptions/:subscriptionId/remove', express.urlencoded({ extended: true }), requireAdmin, async (req, res) => {
+    if (!req.body._csrf || req.body._csrf !== req.session.csrfToken) {
+        return res.status(403).send('Neplatný CSRF token');
+    }
+    if (!/^[a-f0-9]{64}$/.test(req.params.subscriptionId)) {
+        return res.status(400).send('Neplatný identifikátor odběru.');
+    }
+
+    const collection = await Users.getCollection();
+    const user = await collection.findOne({ username: req.params.username });
+    if (!user) return res.status(404).send('Uživatel nenalezen.');
+
+    const subscription = findSubscriptionById(user, req.params.subscriptionId);
+    if (!subscription) return res.status(404).send('Odběr zařízení nebyl nalezen.');
+
+    const update = buildSubscriptionRemovalUpdate(user, subscription);
+    update.$set = { updatedAt: new Date() };
+    await collection.updateOne({ username: req.params.username }, update);
+    await logAdminAction(req.session.user, 'ODEBRÁNÍ_PUSH_ODBĚRU', `Odebrán push odběr uživatele ${req.params.username}`, 'admin', null, req, 'warning', true);
+    res.redirect('/admin/users');
 });
 
 router.post('/users/delete', express.urlencoded({ extended: true }), requireAdmin, async (req, res) => {
@@ -9064,73 +9350,75 @@ router.get('/users/edit/:username', requireAdmin, async (req, res) => {
     const users = await Users.findAll();
     const user = users.find(u => u.username === usernameToEdit);
 
-    if (!user) return res.send("Uživatel nenalezen.");
+    if (!user) return res.status(404).send("Uživatel nenalezen.");
+
+    const safeUsername = escapeHtml(user.username);
+    const csrfToken = escapeHtml(req.session.csrfToken || '');
+    const isEditingOwnAccount = user.username === req.session.user;
 
     res.send(`
     <!DOCTYPE html>
     <html lang="cs">
     <head>
         <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <link rel="stylesheet" href="/css/styles.css">
-        <link rel="icon" href="/public/images/logo.png">
-        <title>Upravit uživatele - ${user.username}</title>
-            }
-                margin-top: 0;
-                border-bottom: 1px solid #fb6a18;
-                padding-bottom: 10px;
-            }
-                margin-bottom: 20px;
-            }
-                margin-bottom: 8px;
-                font-weight: bold;
-            }
-                box-sizing: border-box;
-            }
-                border-color: #fb6a18;
-                outline: none;
-            }
-                font-weight: bold;
-            }
-            }
-                margin-top: 20px;
-                text-decoration: none;
-            }
-            }
+        <link rel="stylesheet" href="/css/modern-design.css">
+        <link rel="icon" href="/images/logo.png">
+        <title>Upravit uživatele – ${safeUsername}</title>
     </head>
-    <body class="usersite">
-        <main class="admin_site">
-            <div class="edit-card">
-                <h1>Upravit účet</h1>
-                <form action="/admin/users/update" method="POST">
-                    <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
-                    <input type="hidden" name="oldUsername" value="${user.username}">
-                    
-                    <div class="form-group">
-                        <label>Uživatelské jméno</label>
-                        <input type="text" name="newUsername" value="${user.username}" required>
-                    </div>
-
-
-                    <div class="form-group">
-                        <label>Nové heslo</label>
-                        <input type="password" name="newPassword" placeholder="Ponechte prázdné pro beze změny">
-                    </div>
-
-                    <div class="form-group">
-                        <label>Role</label>
-                        <select name="newRole">
-                            <option value="user" ${user.role !== 'admin' ? 'selected' : ''}>Běžný uživatel</option>
-                            <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>Administrátor</option>
-                        </select>
-                    </div>
-
-                    ${user.username === req.session.user ? `<p style="color: red; font-size: 12px;">⚠️ Upravuješ svůj vlastní účet. Systém tě nenechá odebrat si roli Administrátora.</p>` : ''}
-
-                    <button type="submit" class="btn-save">ULOŽIT ZMĚNY</button>
-                    <a href="/admin/users" class="back-link">← Zpět na seznam</a>
-                </form>
+    <body class="usersite admin-management-page admin-user-edit-page">
+        <header class="admin-page-topbar">
+            <div class="admin-page-topbar-inner">
+                <a class="admin-page-brand" href="/admin/users">
+                    <img src="/images/logo.png" alt="">
+                    <span>Správa uživatelů</span>
+                </a>
+                <a class="admin-back-link" href="/admin/users">← Zpět na seznam</a>
             </div>
+        </header>
+        <main class="admin-page-shell admin-user-edit-shell">
+            <div class="admin-page-heading admin-user-edit-heading">
+                <div>
+                    <span class="admin-eyebrow">Administrace · uživatelé</span>
+                    <h1>Upravit účet</h1>
+                    <p>Změň přihlašovací jméno, heslo nebo přístupovou roli.</p>
+                </div>
+                <span class="admin-user-edit-name">${safeUsername}</span>
+            </div>
+            <section class="admin-user-edit-card" aria-labelledby="admin-user-edit-section-title">
+                <div class="admin-user-edit-card-heading">
+                    <h2 id="admin-user-edit-section-title">Přístupové údaje</h2>
+                    <p>Změna hesla je volitelná. Pokud pole necháš prázdné, stávající heslo zůstane beze změny.</p>
+                </div>
+                <form class="admin-user-edit-form" action="/admin/users/update" method="POST">
+                    <input type="hidden" name="_csrf" value="${csrfToken}">
+                    <input type="hidden" name="oldUsername" value="${safeUsername}">
+                    <div class="admin-user-edit-fields">
+                        <label class="admin-user-edit-field" for="newUsername">
+                            <span>Uživatelské jméno</span>
+                            <input id="newUsername" type="text" name="newUsername" value="${safeUsername}" autocomplete="username" required>
+                        </label>
+                        <label class="admin-user-edit-field" for="newPassword">
+                            <span>Nové heslo</span>
+                            <input id="newPassword" type="password" name="newPassword" autocomplete="new-password" placeholder="Ponechte prázdné pro beze změny">
+                            <small class="admin-user-edit-help">Heslo se změní pouze tehdy, když zadáš nové.</small>
+                        </label>
+                        <label class="admin-user-edit-field" for="newRole">
+                            <span>Přístupová role</span>
+                            <select id="newRole" name="newRole">
+                                <option value="user" ${user.role !== 'admin' ? 'selected' : ''}>Běžný uživatel</option>
+                                <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>Administrátor</option>
+                            </select>
+                        </label>
+                    </div>
+                    ${isEditingOwnAccount ? '<p class="admin-user-edit-self-warning">⚠️ Upravuješ vlastní účet. Systém ti nedovolí odebrat si roli administrátora.</p>' : ''}
+                    <div class="admin-user-edit-actions">
+                        <a class="admin-user-edit-cancel" href="/admin/users">Zrušit</a>
+                        <button class="admin-user-edit-submit" type="submit">Uložit změny</button>
+                    </div>
+                </form>
+            </section>
         </main>
     </body>
     </html>`);
@@ -9156,6 +9444,7 @@ router.post('/users/update', express.urlencoded({ extended: true }), requireAdmi
     // PŘIDÁNO: Skutečné zašifrování hesla pomocí bcryptu
     if (newPassword && newPassword.trim() !== "") {
         users[idx].password = await bcrypt.hash(newPassword, 10);
+        delete users[idx].passwordReset;
     }
 
     if (oldUsername === req.session.user && newRole !== 'admin') {

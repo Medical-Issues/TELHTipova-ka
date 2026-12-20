@@ -7,6 +7,7 @@ const { Users, Matches, Teams } = require('../utils/mongoDataAccess');
 const { Settings } = require('../utils/mongoDataAccess');
 const brand = require('../utils/imageBranding');
 const { drawBrandedBackground } = brand;
+const { getVapidSubject } = require('../utils/vapidSubject');
 require('dotenv').config();
 
 async function getNotificationImageBranding() {
@@ -57,7 +58,7 @@ if (!publicVapidKey || !privateVapidKey) {
     console.error("CHYBA: VAPID klíče nejsou nastaveny v souboru .env!");
 }
 
-const vapidSubject = process.env.SERVER_ORIGIN || 'mailto:veselsky.honza@gmail.com';
+const vapidSubject = getVapidSubject();
 webpush.setVapidDetails(
     vapidSubject,
     publicVapidKey,
@@ -514,17 +515,11 @@ const sendToUserDevices = async (user, payload) => {
         }
     }
 
-    let hasChanges = false;
-    let activeSubscriptions = [];
-
-    // 1. Podpora pro starý formát (jeden objekt)
-    if (user.subscription && !user.subscriptions) {
-        user.subscriptions = [user.subscription];
-        delete user.subscription;
-        hasChanges = true;
-    }
-
-    if (!user.subscriptions || user.subscriptions.length === 0) return;
+    const subscriptions = Array.isArray(user.subscriptions) && user.subscriptions.length > 0
+        ? user.subscriptions
+        : (user.subscription ? [user.subscription] : []);
+    if (subscriptions.length === 0) return;
+    const expiredEndpoints = new Set();
     const options = {
         // Pokud payload obsahuje ttl (v sekundách), použijeme ho. Jinak dáme default 24 hodin (86400)
         TTL: payload.ttl || 86400,
@@ -532,33 +527,31 @@ const sendToUserDevices = async (user, payload) => {
         urgency: 'high'
     };
     // 2. Projdeme všechna zařízení uživatele a odešleme notifikaci
-    const promises = user.subscriptions.map(sub => {
+    const promises = subscriptions.map(sub => {
         return webpush.sendNotification(sub, JSON.stringify(userPayload), options)
-            .then(() => {
-                activeSubscriptions.push(sub); // Odeslání úspěšné, ponecháme
-            })
+            .then(() => {})
             .catch(err => {
                 if (err.statusCode === 410 || err.statusCode === 404) {
-                    hasChanges = true;
+                    expiredEndpoints.add(sub.endpoint);
                 } else {
                     console.error(`[Push] Chyba při odesílání pro ${user.username}:`, err);
-                    activeSubscriptions.push(sub); // Pro jiné chyby zatím ponecháme
                 }
             });
     });
 
-    // 3. Počkáme na odeslání na všechna zařízení a případně promažeme neplatné
+    // Počkáme na odeslání a smažeme pouze odběry, které push služba označila za neplatné.
     Promise.all(promises).then(async () => {
-        if (hasChanges) {
-            user.subscriptions = activeSubscriptions;
-            const users = await getUsers();
-            const userIndex = users.findIndex(u => u.username === user.username);
-            if (userIndex !== -1) {
-                users[userIndex].subscriptions = activeSubscriptions;
-                // Úklid starého klíče, pokud existoval
-                delete users[userIndex].subscription;
-                await Users.updateAll(users);
-            }
+        if (expiredEndpoints.size > 0) {
+            const endpoints = [...expiredEndpoints];
+            const collection = await Users.getCollection();
+            await collection.updateOne(
+                { username: user.username },
+                { $pull: { subscriptions: { endpoint: { $in: endpoints } } } }
+            );
+            await collection.updateOne(
+                { username: user.username, 'subscription.endpoint': { $in: endpoints } },
+                { $unset: { subscription: '' } }
+            );
         }
     }).catch(err => {
         console.error(`[Push] Chyba při finálním zpracování pro ${user.username}:`, err);

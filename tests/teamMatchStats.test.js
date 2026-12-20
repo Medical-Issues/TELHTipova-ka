@@ -47,6 +47,19 @@ test('calculates REG, OT and SO wins and losses independently with league points
     assert.equal(stats['2'].shootoutLosses, 1);
 });
 
+test('excludes explicitly marked and legacy friendly matches from league standings statistics', () => {
+    const stats = calculateTeamMatchStats([
+        { homeTeamId: 1, awayTeamId: 2, season: 's', liga: 'l', isFriendly: true, result: { scoreHome: 8, scoreAway: 0, decidedIn: 'REG' } },
+        { homeTeamId: 1, awayTeamId: 2, season: 's', liga: 'Přátelský zápas', result: { scoreHome: 7, scoreAway: 1, decidedIn: 'REG' } },
+        { homeTeamId: 1, awayTeamId: 2, season: 's', liga: 'l', result: { scoreHome: 2, scoreAway: 1, decidedIn: 'REG' } }
+    ], [{ id: 1 }, { id: 2 }], { season: 's' });
+
+    assert.equal(stats['1'].matchesPlayed, 1);
+    assert.equal(stats['1'].points, 3);
+    assert.equal(stats['1'].gf, 2);
+    assert.equal(stats['1'].ga, 1);
+});
+
 test('returns null split counters and marks legacy OT/SO classification unavailable', () => {
     const stats = calculateTeamMatchStats([
         { homeTeamId: 1, awayTeamId: 2, result: { scoreHome: 2, scoreAway: 1, ot: true } }

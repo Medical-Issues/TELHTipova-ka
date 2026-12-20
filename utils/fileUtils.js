@@ -14,6 +14,23 @@ const { calculateZoneProbabilities } = require('./zoneProbability');
 const { getStandingsCriteria, rankTeams } = require('./standings');
 const { calculateTeamMatchStats } = require('./teamMatchStats');
 const { getMatchPoints, getMatchDecision, getWinnerSide } = require('./matchDecision');
+const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, isVisibleFriendlyMatch, ensureFriendlyLeagueEnabled } = require('./matchType');
+const { getFriendlyMatchTip, getFriendlyMatchTipPoints } = require('./friendlyMatchTips');
+const { hasVerifiedEmail, isEmailVerificationExempt } = require('./accountSecurity');
+const { isEmailRequired } = require('./emailRequirement');
+
+async function hasVerifiedEmailSession(req) {
+    if (typeof req.session.emailVerified !== 'boolean') {
+        const user = await Users.findOne({ username: req.session.user });
+        req.session.emailVerified = hasVerifiedEmail(user);
+    }
+    return req.session.emailVerified;
+}
+
+function isAccountManagementRequest(req) {
+    const pathname = (req.originalUrl || req.url || '').split('?')[0];
+    return pathname === '/auth/account' || pathname.startsWith('/auth/account/');
+}
 
 async function requireLogin(req, res, next) {
     if (!req.session.user) {
@@ -41,6 +58,15 @@ async function requireLogin(req, res, next) {
             </body>
             </html>
         `);
+    }
+    const user = {
+        username: req.session.user,
+        role: req.session.role,
+        emailVerificationExempt: req.session.emailVerificationExempt
+    };
+    req.emailRequired = await isEmailRequired();
+    if (req.emailRequired && !isEmailVerificationExempt(user) && !isAccountManagementRequest(req) && !(await hasVerifiedEmailSession(req))) {
+        return res.redirect('/auth/account?status=email-required');
     }
     next();
 }
@@ -89,6 +115,14 @@ async function requireAdmin(req, res, next) {
             </body>
             </html>
         `);
+    }
+    req.emailRequired = await isEmailRequired();
+    if (req.emailRequired && !isEmailVerificationExempt({
+        username: req.session.user,
+        role: req.session.role,
+        emailVerificationExempt: req.session.emailVerificationExempt
+    }) && !(await hasVerifiedEmailSession(req))) {
+        return res.redirect('/auth/account?status=email-required');
     }
     next();
 }
@@ -150,7 +184,25 @@ async function evaluateAndAssignPoints(liga, season) {
     const users = await Users.findAll();
 
     for (const user of users) {
-        const tipsInSeason = user.tips?.[season]?.[liga] || [];
+        let tipsInSeason = user.tips?.[season]?.[liga] || [];
+        if (liga === FRIENDLY_LEAGUE_NAME) {
+            const friendlyMatchIds = new Set(matches
+                .filter(match => String(match.season) === String(season) && isFriendlyMatch(match))
+                .map(match => String(match.id)));
+            const friendlyTips = Array.isArray(tipsInSeason) ? [...tipsInSeason] : [];
+            const seenMatchIds = new Set(friendlyTips.map(tip => String(tip.matchId)));
+            Object.entries(user.tips?.[season] || {}).forEach(([tipLeague, tips]) => {
+                if (tipLeague === FRIENDLY_LEAGUE_NAME || !Array.isArray(tips)) return;
+                tips.forEach(tip => {
+                    const matchId = String(tip.matchId);
+                    if (friendlyMatchIds.has(matchId) && !seenMatchIds.has(matchId)) {
+                        friendlyTips.push(tip);
+                        seenMatchIds.add(matchId);
+                    }
+                });
+            });
+            tipsInSeason = friendlyTips;
+        }
         let correctPoints = 0;
         let totalRegular = 0;
         let totalPlayoff = 0;
@@ -161,9 +213,26 @@ async function evaluateAndAssignPoints(liga, season) {
         let playoffBOSeriesTips = 0;
 
         for (const tip of tipsInSeason) {
-            const match = matches.find(m => m.id === tip.matchId);
+            const match = matches.find(m =>
+                String(m.id) === String(tip.matchId) &&
+                String(m.season) === String(season) &&
+                (liga === FRIENDLY_LEAGUE_NAME
+                    ? isFriendlyMatch(m)
+                    : String(m.liga) === String(liga))
+            );
             // Pokud zápas nemá výsledek nebo vítěze, přeskakujeme
             if (!match?.result || !match.result.winner) continue;
+
+            if (isFriendlyMatch(match)) {
+                if (liga !== FRIENDLY_LEAGUE_NAME) continue;
+                totalRegular++;
+                const points = getFriendlyMatchTipPoints(match, getFriendlyMatchTip(user, match, season) || tip);
+                if (points > 0) {
+                    correctPoints += points;
+                    correctRegular++;
+                }
+                continue;
+            }
 
             // ---------------------------------------------------------
             // 1. PLAYOFF BO1 (Jeden zápas)
@@ -278,12 +347,17 @@ async function evaluateAndAssignPoints(liga, season) {
         user.stats[season][liga].playoffBO1Tips = playoffBO1Tips;
         user.stats[season][liga].playoffBOSeriesCorrect = playoffBOSeriesCorrect;
         user.stats[season][liga].playoffBOSeriesTips = playoffBOSeriesTips;
+        user.stats[season][liga].friendlyScoringVersion = 1;
     }
 
     // Zápis do MongoDB
     try {
         await Users.updateAll(users);
     } catch (err) {
+    }
+
+    if (liga !== FRIENDLY_LEAGUE_NAME) {
+        await evaluateAndAssignPoints(FRIENDLY_LEAGUE_NAME, season);
     }
 }
 
@@ -373,6 +447,7 @@ async function calculateTeamScores(matches, selectedSeason, selectedLiga) {
             match.season !== selectedSeason ||
             match.liga !== selectedLiga ||
             match.isPlayoff ||
+            isFriendlyMatch(match) ||
             !result ||
             result.scoreHome == null ||
             result.scoreAway == null
@@ -740,7 +815,7 @@ async function evaluateRegularSeasonTable(season, liga, groupKey = null, isForLe
     const scores = {};
     teams.forEach(t => scores[t.id] = { points: 0, gf: 0, ga: 0 });
 
-    matches.filter(m => m.season === season && m.liga === liga && m.result && !m.isPlayoff).forEach(m => {
+    matches.filter(m => m.season === season && m.liga === liga && m.result && !m.isPlayoff && !isFriendlyMatch(m)).forEach(m => {
         const homeId = m.homeTeamId;
         const awayId = m.awayTeamId;
         if(scores[homeId] && scores[awayId]) {
@@ -979,11 +1054,11 @@ async function getAllowedLeagues(season = null) {
         const data = await AllowedLeagues.findAll();
         // Pokud je zadána sezóna, vrátíme ligy pro tu sezónu
         if (season && data[season]) {
-            return data[season] || [];
+            return ensureFriendlyLeagueEnabled(data[season]);
         }
         // Pokud není zadána sezóna, vrátíme všechny ligy ze všech sezón (pro zpětnou kompatibilitu)
         // nebo prázdné pole, pokud chceme striktní sezónní chování
-        return [];
+        return season ? ensureFriendlyLeagueEnabled([]) : [];
     } catch (e) { return []; }
 }
 async function getLeaguesData() {
@@ -1029,14 +1104,16 @@ async function prepareDashboardData(req, isHistory = false, isImageExporter = fa
     }
     
     // 2. Načtení základních dat a filtrování podle aktuální sezóny
-    const allTeams = await loadTeams();
+    const allTeams = isHistory
+        ? await Teams.findAll().catch(() => [])
+        : await loadTeams();
     const allMatches = await getMatches();
     
     // Filtrování týmy a zápasů pouze pro aktuální sezónu
     // Změněno: Zobrazíme AKTIVNÍ týmy POUZE z aktuální sezóny (týmy bez sezóny se nezobrazí)
     const teams = allTeams.filter(t => {
         // Hlavní podmínka: tým musí být aktivní A patřit do aktuální sezóny
-        const isActive = t.active === true;
+        const isActive = isHistory || t.active === true;
         const isInSelectedSeason = t.season === selectedSeason;
         
         return isActive && isInSelectedSeason;
@@ -1056,6 +1133,14 @@ async function prepareDashboardData(req, isHistory = false, isImageExporter = fa
     const uniqueLeagues = isHistory || isImageExporter
         ? allLeagues
         : allLeagues.filter(l => allowedLeagues.includes(l));
+    const publicFriendlyTeamIds = new Set(teams
+        .filter(team => allowedLeagues.includes(team.liga))
+        .map(team => String(team.id)));
+    if (matches.some(match => isVisibleFriendlyMatch(match, publicFriendlyTeamIds)) &&
+        !uniqueLeagues.includes(FRIENDLY_LEAGUE_NAME) &&
+        (isHistory || (!isImageExporter && req.path === '/'))) {
+        uniqueLeagues.push(FRIENDLY_LEAGUE_NAME);
+    }
 
     // Načtení defaultní ligy z Settings
     let defaultLeagueForSeason = null;
@@ -1215,7 +1300,24 @@ async function prepareDashboardData(req, isHistory = false, isImageExporter = fa
     let allUsers = [];
     try { allUsers = await getUsersData(); } catch (e) {}
 
-    const matchesInLiga = matches.filter(m => m.season === selectedSeason && m.liga === selectedLiga);
+    const hasInternalFriendlyMatches = selectedLiga !== FRIENDLY_LEAGUE_NAME && matches.some(match =>
+        String(match.season) === String(selectedSeason) &&
+        String(match.liga) === String(selectedLiga) &&
+        isFriendlyMatch(match)
+    );
+    if (hasInternalFriendlyMatches && allUsers.some(user =>
+        user.stats?.[selectedSeason]?.[selectedLiga]?.friendlyScoringVersion !== 1
+    )) {
+        await evaluateAndAssignPoints(selectedLiga, selectedSeason);
+        try { allUsers = await getUsersData(); } catch (e) {}
+    }
+
+    const matchesInLiga = matches.filter(m =>
+        String(m.season) === String(selectedSeason) &&
+        (selectedLiga === FRIENDLY_LEAGUE_NAME
+            ? isFriendlyMatch(m)
+            : String(m.liga) === String(selectedLiga) && !isFriendlyMatch(m))
+    );
 
     const userStats = allUsers.filter(u => {
         // 1. Skryjeme Admina (pro jistotu ošetříme i velká/malá písmena)
@@ -1226,7 +1328,11 @@ async function prepareDashboardData(req, isHistory = false, isImageExporter = fa
         const tableTip = tableTips?.[selectedSeason]?.[selectedLiga]?.[u.username];
 
         // 2. Kontrola, jestli má uložené tipy na zápasy (ověříme, že je to pole a není prázdné)
-        const hasMatchTips = Array.isArray(seasonTips) && seasonTips.length > 0;
+        const hasMatchTips = selectedLiga === FRIENDLY_LEAGUE_NAME
+            ? matchesInLiga.some(match => getFriendlyMatchTip(u, match, selectedSeason))
+            : Array.isArray(seasonTips) && seasonTips.some(tip =>
+                matchesInLiga.some(match => String(match.id) === String(tip.matchId))
+            );
 
         // 3. Kontrola, jestli má uložený tip tabulky v databázi (stačí, že objekt existuje)
         const hasTableTip = tableTip !== undefined && tableTip !== null;
@@ -1238,7 +1344,11 @@ async function prepareDashboardData(req, isHistory = false, isImageExporter = fa
         return hasMatchTips || hasTableTip || hasPlayedMatches;
     }).map(u => {
         const stats = u.stats?.[selectedSeason]?.[selectedLiga] || {};
-        const userTips = u.tips?.[selectedSeason]?.[selectedLiga] || [];
+        const userTips = selectedLiga === FRIENDLY_LEAGUE_NAME
+            ? matchesInLiga.map(match => getFriendlyMatchTip(u, match, selectedSeason)).filter(Boolean)
+            : (u.tips?.[selectedSeason]?.[selectedLiga] || []).filter(tip =>
+                matchesInLiga.some(match => String(match.id) === String(tip.matchId))
+            );
         
         // KONTROLA ZÁMKU: Pokud liga není zamčená, ignorujeme data z databáze a ukážeme 0
         let tCorrect = 0;
@@ -1316,7 +1426,20 @@ async function prepareDashboardData(req, isHistory = false, isImageExporter = fa
 
     const currentUserStats = userStats.find(u => u.username === username);
     const userTipData = tableTips?.[selectedSeason]?.[selectedLiga]?.[username] || null;
-    const currentUserMatchTips = allUsers.find(u => u.username === username)?.tips?.[selectedSeason]?.[selectedLiga] || [];
+    const currentUser = allUsers.find(u => u.username === username);
+    const friendlyMatchesInSelectedView = matches.filter(match =>
+        String(match.season) === String(selectedSeason) &&
+        isFriendlyMatch(match) &&
+        (selectedLiga === FRIENDLY_LEAGUE_NAME || String(match.liga) === String(selectedLiga))
+    );
+    const friendlyMatchIdsInSelectedView = new Set(friendlyMatchesInSelectedView.map(match => String(match.id)));
+    const currentUserMatchTips = [
+        ...(currentUser?.tips?.[selectedSeason]?.[selectedLiga] || [])
+            .filter(tip => !friendlyMatchIdsInSelectedView.has(String(tip.matchId))),
+        ...friendlyMatchesInSelectedView
+            .map(match => getFriendlyMatchTip(currentUser, match, selectedSeason))
+            .filter(Boolean)
+    ];
 
     let playoffData = {};
     try {
@@ -1782,6 +1905,7 @@ async function generateLeftPanel(data, isHistory = false) {
             return match.season === selectedSeason &&
                 match.liga === selectedLiga &&
                 !match.isPlayoff &&
+                !isFriendlyMatch(match) &&
                 result &&
                 Number.isFinite(scoreHome) &&
                 Number.isFinite(scoreAway) &&
@@ -2173,7 +2297,7 @@ async function generateLeftPanel(data, isHistory = false) {
     // 4. PROGRESS BAR
     // ==========================================
     if (!isHistory) {
-        let filledMatches = matches.filter(m => m.result && m.isPlayoff === false && m.liga === selectedLiga && m.season === selectedSeason).length;
+        let filledMatches = matches.filter(m => m.result && m.isPlayoff === false && !isFriendlyMatch(m) && m.liga === selectedLiga && m.season === selectedSeason).length;
         const totalManualGames = teamsInSelectedLiga.reduce((sum, t) => sum + (t.stats?.[selectedSeason]?.manualGames || 0), 0);
         filledMatches += Math.floor(totalManualGames / 2);
         const percentage = leagueObj.maxMatches > 0 ? Math.round((filledMatches / leagueObj.maxMatches) * 100) : 0;

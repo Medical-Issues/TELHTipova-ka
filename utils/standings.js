@@ -1,4 +1,5 @@
 const { getMatchPoints: getNormalizedMatchPoints } = require('./matchDecision');
+const { isFriendlyMatch } = require('./matchType');
 
 const DEFAULT_GROUP_CRITERIA = [
     'points',
@@ -224,6 +225,7 @@ function calculateCriterionValue(criterion, team, tiedTeams, context) {
             for (const match of matches) {
                 if (match.result == null ||
                     match.isPlayoff ||
+                    isFriendlyMatch(match) ||
                     (match.season != null && match.season !== season) ||
                     (match.liga != null && context.liga != null && match.liga !== context.liga)) {
                     continue;
@@ -259,6 +261,7 @@ function calculateCriterionValue(criterion, team, tiedTeams, context) {
             for (const match of matches) {
                 if (match.result == null ||
                     match.isPlayoff ||
+                    isFriendlyMatch(match) ||
                     (match.season != null && match.season !== season) ||
                     (match.liga != null && context.liga != null && match.liga !== context.liga)) {
                     continue;

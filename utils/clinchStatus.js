@@ -1,5 +1,6 @@
 const { getStandingsCriteria, rankTeams } = require('./standings');
 const { getMatchPoints } = require('./matchDecision');
+const { isFriendlyMatch } = require('./matchType');
 
 function getTeamZone(index, totalTeams, cfg) {
     const pos = index + 1;
@@ -31,7 +32,7 @@ function getRemainingMatchesByTeam(teams, leagueObj, matches, season, liga, esti
     const remainingOpponents = new Map([...teamIds].map(id => [id, new Map()]));
 
     (matches || []).forEach(match => {
-        if (match.season !== season || match.liga !== liga || match.isPlayoff) return;
+        if (match.season !== season || match.liga !== liga || match.isPlayoff || isFriendlyMatch(match)) return;
         const isScheduled = match.homeTeamId != null && match.awayTeamId != null;
         if (!isScheduled) return;
         const hasResult = Boolean(match.result);
@@ -301,6 +302,7 @@ function calculateScenarioRankBounds(
         match.season === season &&
         match.liga === liga &&
         !match.isPlayoff &&
+        !isFriendlyMatch(match) &&
         match.result &&
         teamIdSet.has(Number(match.homeTeamId)) &&
         teamIdSet.has(Number(match.awayTeamId))
@@ -309,6 +311,7 @@ function calculateScenarioRankBounds(
         match.season === season &&
         match.liga === liga &&
         !match.isPlayoff &&
+        !isFriendlyMatch(match) &&
         !match.result &&
         teamIdSet.has(Number(match.homeTeamId)) &&
         teamIdSet.has(Number(match.awayTeamId))

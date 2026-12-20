@@ -20,6 +20,7 @@ const helmet = require('helmet');
 const mongoSanitize = require('express-mongo-sanitize');
 const { Users, LeagueBrandings } = require('./utils/mongoDataAccess');
 const { createStoredLeagueLogoHandler } = require('./utils/leagueLogoStorage');
+const { normalizeSubscriptions, buildSubscriptionRemovalUpdate } = require('./utils/notificationSubscriptions');
 const { checkAllTableTipsLockers, renderErrorHtml } = require('./utils/fileUtils');
 
 // MongoDB připojení a zálohování
@@ -535,45 +536,73 @@ app.post('/api/subscribe', async (req, res) => {
         return res.status(403).json({ error: 'Neplatný CSRF token' });
     }
 
-    const subscription = req.body;
-    if (!subscription || !subscription.endpoint) {
+    const incomingSubscription = req.body;
+    let subscriptionUrl;
+    try {
+        subscriptionUrl = new URL(incomingSubscription?.endpoint);
+    } catch (error) {
         return res.status(400).json({ error: "Neplatná data odběru." });
     }
-
-    let users = [];
+    if (subscriptionUrl.protocol !== 'https:' || subscriptionUrl.username || subscriptionUrl.password
+        || typeof incomingSubscription?.endpoint !== 'string' || incomingSubscription.endpoint.length > 2048
+        || typeof incomingSubscription?.keys?.p256dh !== 'string' || incomingSubscription.keys.p256dh.length > 200
+        || typeof incomingSubscription?.keys?.auth !== 'string' || incomingSubscription.keys.auth.length > 100) {
+        return res.status(400).json({ error: "Neplatná data odběru." });
+    }
+    const subscription = {
+        endpoint: incomingSubscription.endpoint,
+        expirationTime: Number.isFinite(incomingSubscription.expirationTime) ? incomingSubscription.expirationTime : null,
+        keys: {
+            p256dh: incomingSubscription.keys.p256dh,
+            auth: incomingSubscription.keys.auth
+        },
+        deviceInfo: {
+            userAgent: String(req.get('User-Agent') || '').slice(0, 300),
+            registeredAt: new Date()
+        }
+    };
 
     try {
-        users = await Users.findAll();
-    } catch (e) {
-        console.error("Chyba při čtení z MongoDB:", e);
-        return res.status(500).json({ error: "Chyba databáze." });
-    }
+        const collection = await Users.getCollection();
+        const user = await collection.findOne({ username: req.session.user });
+        if (!user) return res.status(404).json({ error: "Tenhle hráč na soupisce v databázi vůbec není." });
 
-    users = users.map(u => {
-        if (u.subscriptions) {
-            u.subscriptions = u.subscriptions.filter(sub => sub.endpoint !== subscription.endpoint);
+        await collection.updateMany(
+            { username: { $ne: req.session.user }, 'subscriptions.endpoint': subscription.endpoint },
+            { $pull: { subscriptions: { endpoint: subscription.endpoint } } }
+        );
+        await collection.updateMany(
+            { username: { $ne: req.session.user }, 'subscription.endpoint': subscription.endpoint },
+            { $unset: { subscription: '' } }
+        );
+
+        if (user.subscription?.endpoint) {
+            await collection.updateOne(
+                {
+                    username: req.session.user,
+                    'subscription.endpoint': user.subscription.endpoint,
+                    'subscriptions.endpoint': { $ne: user.subscription.endpoint }
+                },
+                { $push: { subscriptions: user.subscription } }
+            );
+            await collection.updateOne(
+                { username: req.session.user, 'subscription.endpoint': user.subscription.endpoint },
+                { $unset: { subscription: '' } }
+            );
         }
-        return u;
-    });
-
-    const userIndex = users.findIndex(u => u.username === req.session.user);
-    if (userIndex !== -1) {
-        if (!users[userIndex].subscriptions) {
-            users[userIndex].subscriptions = [];
-        }
-
-        users[userIndex].subscriptions.push(subscription);
-
-        try {
-            await Users.updateAll(users);
-            console.log(`✅ Notifikace nastaveny pro uživatele: ${req.session.user}`);
-            res.status(201).json({ success: true });
-        } catch (err) {
-            console.error("Chyba při zápisu do MongoDB:", err);
-            res.status(500).json({ error: "Server dostal bodyček a data se neuložila." });
-        }
-    } else {
-        res.status(404).json({ error: "Tenhle hráč na soupisce v databázi vůbec není." });
+        await collection.updateOne(
+            { username: req.session.user, 'subscriptions.endpoint': subscription.endpoint },
+            { $set: { 'subscriptions.$': subscription, updatedAt: new Date() } }
+        );
+        await collection.updateOne(
+            { username: req.session.user, 'subscriptions.endpoint': { $ne: subscription.endpoint } },
+            { $push: { subscriptions: subscription }, $set: { updatedAt: new Date() } }
+        );
+        console.log(`✅ Notifikace nastaveny pro uživatele: ${req.session.user}`);
+        res.status(201).json({ success: true });
+    } catch (err) {
+        console.error("Chyba při ukládání odběru do MongoDB:", err);
+        res.status(500).json({ error: "Server dostal bodyček a data se neuložila." });
     }
 });
 
@@ -596,7 +625,7 @@ app.post('/api/check-subscription', async (req, res) => {
 
         if (!user) return res.json({ belongsToMe: false });
 
-        const hasIt = user.subscriptions && user.subscriptions.some(s => s.endpoint === endpoint);
+        const hasIt = normalizeSubscriptions(user).some(s => s.endpoint === endpoint);
         res.json({ belongsToMe: !!hasIt });
     } catch (e) {
         console.error("Chyba check-subscription:", e);
@@ -614,24 +643,31 @@ app.post('/api/check-subscription-legacy', async (req, res) => {
         return res.status(403).json({ error: 'Neplatný CSRF token' });
     }
 
-    const belongsToMe = user?.subscriptions?.some(sub => sub.endpoint === endpoint) || false;
+    const belongsToMe = normalizeSubscriptions(user).some(sub => sub.endpoint === endpoint);
     res.json({ belongsToMe });
 });
 
 app.post('/api/unsubscribe', async (req, res) => {
     const { endpoint } = req.body;
 
+    if (!req.session.user) {
+        return res.status(401).json({ error: 'Pro vypnutí notifikací musíš být přihlášen.' });
+    }
+    if (typeof endpoint !== 'string' || endpoint.length > 2048) {
+        return res.status(400).json({ error: 'Neplatný odběr zařízení.' });
+    }
+
     const csrfToken = req.headers['x-csrf-token'] || req.body._csrf;
     if (!csrfToken || csrfToken !== req.session.csrfToken) {
         return res.status(403).json({ error: 'Neplatný CSRF token' });
     }
 
-    let users = await Users.findAll();
-
-    const userIndex = users.findIndex(u => u.username === req.session.user);
-    if (userIndex !== -1 && users[userIndex].subscriptions) {
-        users[userIndex].subscriptions = users[userIndex].subscriptions.filter(sub => sub.endpoint !== endpoint);
-        await Users.updateAll(users);
+    const collection = await Users.getCollection();
+    const user = await collection.findOne({ username: req.session.user });
+    if (user) {
+        const update = buildSubscriptionRemovalUpdate(user, { endpoint });
+        update.$set = { updatedAt: new Date() };
+        await collection.updateOne({ username: req.session.user }, update);
     }
     res.json({ success: true });
 });

@@ -1,4 +1,5 @@
 const { DECIDED_IN, getMatchDecision, getMatchPoints, getWinnerSide } = require('./matchDecision');
+const { isFriendlyMatch } = require('./matchType');
 
 function emptyTeamStats() {
     return {
@@ -36,7 +37,7 @@ function calculateTeamMatchStats(matches = [], teams = [], filters = {}) {
     });
 
     (Array.isArray(matches) ? matches : []).forEach(match => {
-        if (!match || match.isPlayoff) return;
+        if (!match || match.isPlayoff || isFriendlyMatch(match)) return;
         const result = match.result && typeof match.result === 'object' ? match.result : match;
         const hasResult = result === match
             ? match.scoreHome != null || match.scoreAway != null || typeof match.ot === 'boolean' || typeof match.decidedIn === 'string'

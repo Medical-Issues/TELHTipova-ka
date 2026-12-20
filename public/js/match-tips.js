@@ -410,7 +410,10 @@ window.openRecentActivityModal = function() {
                     bottomRow.className = 'activity-match-bottom';
 
                     const tipBadge = document.createElement('span');
-                    if (!m.userPicked) {
+                    if (m.isFriendly) {
+                        tipBadge.className = 'activity-tip-badge';
+                        tipBadge.textContent = `${Number(m.points) || 0} b.`;
+                    } else if (!m.userPicked) {
                         tipBadge.className = 'activity-tip-badge untipped';
                         tipBadge.textContent = 'Netipováno (0b)';
                     } else if (m.isCorrect) {
@@ -431,7 +434,8 @@ window.openRecentActivityModal = function() {
                     communitySpan.className = 'activity-community-stats';
                     communitySpan.textContent = `Trefilo ${correctCount} z ${totalCommunity} tipérů (${communityPct}%)`;
 
-                    bottomRow.append(tipBadge, communitySpan);
+                    bottomRow.append(tipBadge);
+                    if (!m.isFriendly) bottomRow.appendChild(communitySpan);
                     matchCard.append(topRow, bottomRow);
                     listContainer.appendChild(matchCard);
                 });
@@ -494,7 +498,8 @@ window.openMatchDetailModal = function(matchId, opts) {
             const badges = [];
             if (m.season) badges.push(`Sezóna ${m.season}`);
             if (m.liga) badges.push(m.liga);
-            if (m.isPlayoff) badges.push(`Playoff · BO${Number(m.bo) || 1}`);
+            if (m.isFriendly) badges.push('Přátelský zápas · mimo ligovou tabulku');
+            else if (m.isPlayoff) badges.push(`Playoff · BO${Number(m.bo) || 1}`);
             else badges.push('Základní část');
             if (m.postponed) badges.push('Odloženo');
             if (m.locked) badges.push('Uzavřeno');
@@ -585,7 +590,7 @@ window.openMatchDetailModal = function(matchId, opts) {
                     return `
                             <div>
                                 <div style="display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: rgba(255,255,255,0.03); border-radius: 6px; margin-bottom: 4px; font-size: 12px;">
-                                    <span style="color: var(--text-dim); min-width: 85px; font-size: 10px;">${h.date ? escapeHtmlClient(String(h.date).replace('T', ' ')) : ''}<br><span style="font-size: 9px; opacity: 0.8;">${escapeHtmlClient(h.season || '')}${h.liga ? ' · ' + escapeHtmlClient(h.liga) : ''}${h.isPlayoff ? ' · Playoff BO' + (Number(h.bo) || 1) : ' · Zákl.'}</span></span>
+                                    <span style="color: var(--text-dim); min-width: 85px; font-size: 10px;">${h.date ? escapeHtmlClient(String(h.date).replace('T', ' ')) : ''}<br><span style="font-size: 9px; opacity: 0.8;">${escapeHtmlClient(h.season || '')}${h.liga ? ' · ' + escapeHtmlClient(h.liga) : ''}${h.isFriendly ? ' · Přátelský' : h.isPlayoff ? ' · Playoff BO' + (Number(h.bo) || 1) : ' · Zákl.'}</span></span>
                                     <img src="${safeLogoUrl(h.homeLogo)}" alt="" style="width: 18px; height: 18px; object-fit: contain;">
                                     <span style="flex: 1; text-align: right; ${homeWon ? 'color: #fff; font-weight: 700;' : 'color: var(--text-dim);'}">${escapeHtmlClient(h.homeName)}</span>
                                     <span style="font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #fff; margin: 0 6px;">${escapeHtmlClient(h.score)}</span>

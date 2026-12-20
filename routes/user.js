@@ -14,6 +14,8 @@ const { getStandingsCriteria, rankTeams } = require('../utils/standings');
 const { calculateTeamMatchStats } = require('../utils/teamMatchStats');
 const { buildTeamStatisticsOverview, buildTeamStatisticsDetail } = require('../utils/teamStatistics');
 const { formatMatchScore, getMatchDecisionLabel, serializePlayedMatch } = require('../utils/matchDecision');
+const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, isVisibleFriendlyMatch } = require('../utils/matchType');
+const { getFriendlyMatchTip, getFriendlyMatchTipPoints, getFriendlyMatchTipScores, getFriendlyMatchTipLeaderboard } = require('../utils/friendlyMatchTips');
 const {
     getLeagueBrandingImageFilename,
     findLeagueBranding,
@@ -22,7 +24,38 @@ const {
 } = require('../utils/leagueBranding');
 const escapeHtml = require('escape-html');
 
+function renderFriendlyTipsLeftPanel(matches, users, season, liga, publicFriendlyTeamIds) {
+    const visibleMatches = publicFriendlyTeamIds
+        ? matches.filter(match => isVisibleFriendlyMatch(match, publicFriendlyTeamIds))
+        : matches;
+    const leaderboard = getFriendlyMatchTipLeaderboard(visibleMatches, users, season, liga);
+    const tableRows = leaderboard.map((tipper, index) => `
+        <tr>
+            <td class="rank-cell"><span class="rank-badge rank-${index + 1}">${index + 1}.</span></td>
+            <td><strong>${escapeHtml(tipper.username)}</strong></td>
+            <td class="points numbers" style="text-align:center;"><span class="points-pill">${tipper.points} b</span></td>
+            <td class="numbers" style="text-align:center;">${tipper.evaluated}</td>
+        </tr>`).join('');
+
+    return `
+    <section class="stats-container">
+        <div class="left-panel">
+            <section class="global_stats modern-stats-card">
+                <div class="stats-card-header"><div class="stats-card-title">🤝 Body tipérů · přátelská utkání</div></div>
+                <div class="table-responsive-wrapper">
+                    <table class="points-table stats-overview-table">
+                        <thead><tr><th class="position">Místo</th><th>Tipér</th><th style="text-align:center;">Body</th><th style="text-align:center;">Vyhodnoceno</th></tr></thead>
+                        <tbody>${tableRows || '<tr><td colspan="4" style="text-align:center;color:var(--text-dim);">Zatím nejsou vyhodnocené tipy.</td></tr>'}</tbody>
+                    </table>
+                </div>
+            </section>
+            <aside class="friendly-league-notice"><span>🤝 Přátelská utkání</span><p>Body se počítají pouze za správné tipy a nezapočítávají se do soutěžních tabulek.</p></aside>
+        </div>
+    </section>`;
+}
+
 function isTransferEnabledForSeason(transferLeagues, season, leagueName) {
+    if (leagueName === FRIENDLY_LEAGUE_NAME) return true;
     if (Array.isArray(transferLeagues)) {
         return transferLeagues.includes(leagueName);
     }
@@ -261,6 +294,7 @@ router.use((req, res, next) => {
 
 async function renderUserHeader({ username, selectedLiga, uniqueLeagues = [], activeTab = 'matches', csrfToken = '', timeWidgetHtml = '' }) {
     const initials = (username ? username.substring(0, 2).toUpperCase() : 'U');
+    const isFriendlyLeague = selectedLiga === FRIENDLY_LEAGUE_NAME;
     const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, (char) => ({
         '&': '&amp;',
         '<': '&lt;',
@@ -433,8 +467,8 @@ async function renderUserHeader({ username, selectedLiga, uniqueLeagues = [], ac
 
             <nav class="nav-pills" id="user-main-navigation" aria-label="Hlavní navigace">
                 <a href="/?liga=${encodeURIComponent(selectedLiga || '')}" class="nav-pill ${activeTab === 'matches' ? 'active' : ''}">Zápasy</a>
-                <a href="/table-tip?liga=${encodeURIComponent(selectedLiga || '')}" class="nav-pill ${activeTab === 'table-tip' ? 'active' : ''}">Základní část</a>
-                <a href="/prestupy?liga=${encodeURIComponent(selectedLiga || '')}" class="nav-pill ${activeTab === 'prestupy' ? 'active' : ''}">Přestupy</a>
+                ${!isFriendlyLeague ? `<a href="/table-tip?liga=${encodeURIComponent(selectedLiga || '')}" class="nav-pill ${activeTab === 'table-tip' ? 'active' : ''}">Základní část</a>` : ''}
+                ${!isFriendlyLeague ? `<a href="/prestupy?liga=${encodeURIComponent(selectedLiga || '')}" class="nav-pill ${activeTab === 'prestupy' ? 'active' : ''}">Přestupy</a>` : ''}
                 <a href="/image-exporter?liga=${encodeURIComponent(selectedLiga || '')}" class="nav-pill ${activeTab === 'exporter' ? 'active' : ''}">Exportér</a>
                 <a href="/statistics" class="nav-pill ${activeTab === 'statistics' ? 'active' : ''}">Statistiky</a>
                 <a href="/calendar" class="nav-pill ${activeTab === 'calendar' ? 'active' : ''}">Kalendář</a>
@@ -466,7 +500,7 @@ async function renderUserHeader({ username, selectedLiga, uniqueLeagues = [], ac
 
                 <div class="user-avatar">
                     <div class="avatar-circle">${initials}</div>
-                    <span class="user-name">${username || 'Uživatel'}</span>
+                    ${username ? `<a href="/auth/account" class="user-name" title="Nastavení účtu">${username}</a>` : `<span class="user-name">Uživatel</span>`}
                     ${username ? `<a href="/auth/logout" class="logout-link" title="Odhlásit se">Odhlásit</a>` : `<a href="/auth/login" class="logout-link">Přihlásit</a>`}
                 </div>
             </div>
@@ -656,6 +690,9 @@ router.get("/table-tip", requireLogin, async (req, res) => {
     
     // 1. ZAVOLÁME MOZEK, KTERÝ VŠE VYPOČÍTÁ BĚHEM MILISEKUNDY
     const data = await prepareDashboardData(req);
+    if (data.selectedLiga === FRIENDLY_LEAGUE_NAME) {
+        return res.redirect(`/?liga=${encodeURIComponent(data.selectedLiga)}&season=${encodeURIComponent(data.selectedSeason)}`);
+    }
     await checkAndApplyTableTipsLockers(data.selectedSeason, data.selectedLiga);
     const latestLeagueStatus = await getLeagueStatusData();
     data.isTipsLocked = latestLeagueStatus?.[data.selectedSeason]?.[data.selectedLiga]?.tableTipsLocked;
@@ -997,6 +1034,9 @@ router.post("/table-tip", requireLogin, express.json(), async (req, res) => {
 
     const {liga, season, teamOrder} = req.body; // teamOrder je objekt, např. {"1": [1,2,3]}
     if (!liga || !season || !teamOrder) return res.status(400).send("Chybí data.");
+    if (liga === FRIENDLY_LEAGUE_NAME) {
+        return res.status(403).send("Tipování tabulky není pro přátelská utkání dostupné.");
+    }
 
     // 0. Nejprve zkontrolujeme časovače (stejně jako u zápasů se kontroluje datetime při každém requestu)
     const { checkAndApplyTableTipsLockers } = require('../utils/fileUtils');
@@ -1143,7 +1183,8 @@ router.post("/tip", requireLogin, async (req, res) => {
         return res.status(403).send("Tipování na tento zápas již není možné, zápas už začal.");
     }
 
-    const league = match.liga;
+    const sourceLeague = match.liga;
+    const league = isFriendlyMatch(match) ? FRIENDLY_LEAGUE_NAME : sourceLeague;
     const season = match.season;
 
     if (!season || !league) {
@@ -1165,7 +1206,18 @@ router.post("/tip", requireLogin, async (req, res) => {
     if (!user.tips[season]) user.tips[season] = {};
     if (!user.tips[season][league]) user.tips[season][league] = [];
 
-    const existing = user.tips[season][league].find(t => Number(t.matchId) === matchId);
+    const leagueTips = user.tips[season][league];
+    let existing = leagueTips.find(t => Number(t.matchId) === matchId);
+    if (!existing && sourceLeague !== league) {
+        const sourceTips = user.tips[season][sourceLeague];
+        const legacyIndex = Array.isArray(sourceTips)
+            ? sourceTips.findIndex(t => Number(t.matchId) === matchId)
+            : -1;
+        if (legacyIndex !== -1) {
+            existing = sourceTips.splice(legacyIndex, 1)[0];
+            leagueTips.push(existing);
+        }
+    }
 
     if (existing) {
         existing.winner = winner;
@@ -1191,7 +1243,12 @@ router.post("/tip", requireLogin, async (req, res) => {
             newTip.loserWins = loserWins ?? 0;
         }
 
-        user.tips[season][league].push(newTip);
+        leagueTips.push(newTip);
+    }
+
+    if (sourceLeague !== league && Array.isArray(user.tips[season][sourceLeague])) {
+        user.tips[season][sourceLeague] = user.tips[season][sourceLeague]
+            .filter(tip => Number(tip.matchId) !== matchId);
     }
 
     // Uložení do MongoDB
@@ -1426,7 +1483,7 @@ router.get('/', requireLogin, async (req, res) => {
     const userSelectedSeason = req.query.season || chosenSeason;
     const allowedLeagues = await getAllowedLeagues(userSelectedSeason);
     const requestedLiga = req.query.liga;
-    if (requestedLiga && !allowedLeagues.includes(requestedLiga)) {
+    if (requestedLiga && !allowedLeagues.includes(requestedLiga) && requestedLiga !== FRIENDLY_LEAGUE_NAME) {
         // Přesměruj na první veřejnou ligu
         const firstPublic = allowedLeagues[0] || 'Neurčeno';
         return res.redirect(`/?liga=${encodeURIComponent(firstPublic)}`);
@@ -1437,8 +1494,11 @@ router.get('/', requireLogin, async (req, res) => {
 
     // 2. VYBALÍME SI PROMĚNNÉ, KTERÉ POTŘEBUJE HTML (Destructuring)
     const {
-        username, selectedSeason, selectedLiga, uniqueLeagues, teams, currentUserMatchTips, allUsers
+        username, selectedSeason, selectedLiga, uniqueLeagues, teams, matches, currentUserMatchTips, allUsers
     } = data;
+    const publicFriendlyTeamIds = new Set(teams
+        .filter(team => allowedLeagues.includes(team.liga))
+        .map(team => String(team.id)));
     // DEBUG PRO MAXA LIGU
 
 // --- HTML START ---
@@ -1470,7 +1530,11 @@ ${await renderUserHeader({
 })}
 <main class="main_page">`;
 
-    html += await generateLeftPanel(data);
+    if (selectedLiga === FRIENDLY_LEAGUE_NAME) {
+        html += renderFriendlyTipsLeftPanel(matches, allUsers, selectedSeason, selectedLiga, publicFriendlyTeamIds);
+    } else {
+        html += await generateLeftPanel(data);
+    }
     // ZAČÁTEK PRAVÉHO PANELU SE ZÁPASY
     html += `
     <section class="matches-container">
@@ -1483,23 +1547,33 @@ ${await renderUserHeader({
     `;
 
     const matchesData = (await Matches.findAll())
-            .filter(m => m.liga === selectedLiga && !m.result)
-            .filter(m => m.season === selectedSeason)
+            .filter(m => (String(m.liga) === String(selectedLiga) || (selectedLiga === FRIENDLY_LEAGUE_NAME && isFriendlyMatch(m))) && !m.result)
+            .filter(m => String(m.season) === String(selectedSeason))
+            .filter(m => selectedLiga !== FRIENDLY_LEAGUE_NAME || (
+                isFriendlyMatch(m) &&
+                publicFriendlyTeamIds.has(String(m.homeTeamId)) &&
+                publicFriendlyTeamIds.has(String(m.awayTeamId))
+            ))
             .sort((a, b) => new Date(a.datetime) - new Date(b.datetime));
     const postponedMatches = matchesData.filter(m => m.postponed);
     const normalMatches = matchesData.filter(m => !m.postponed);
     const LABEL_POSTPONED = "Odložené zápasy";
     const groupedByDate = {};
 
-    if (postponedMatches.length) {
-        groupedByDate[LABEL_POSTPONED] = { postponed: true, matches: postponedMatches };
-    }
+    postponedMatches.forEach(match => {
+        const friendly = isFriendlyMatch(match);
+        const groupKey = `${friendly ? 'friendly:' : ''}${LABEL_POSTPONED}`;
+        if (!groupedByDate[groupKey]) groupedByDate[groupKey] = { postponed: true, friendly, matches: [] };
+        groupedByDate[groupKey].matches.push(match);
+    });
 
     normalMatches.forEach(match => {
         const dateTime = match.datetime || match.date || "Neznámý čas";
         const datePart = dateTime.includes('T') ? dateTime.split('T')[0] : dateTime.split(' ')[0];
-        if (!groupedByDate[datePart]) groupedByDate[datePart] = { postponed: false, matches: [] };
-        groupedByDate[datePart].matches.push(match);
+        const friendly = isFriendlyMatch(match);
+        const groupKey = `${friendly ? 'friendly:' : ''}${datePart}`;
+        if (!groupedByDate[groupKey]) groupedByDate[groupKey] = { postponed: false, friendly, matches: [] };
+        groupedByDate[groupKey].matches.push(match);
     });
 
     const currentPragueTimeISO = toPragueDateTime(new Date());
@@ -1508,59 +1582,61 @@ ${await renderUserHeader({
             if (dateGroup.postponed) {
                 // Show postponed matches with divider
                 html += `
-                <div class="date-divider">
-                    <span class="date-badge">📅 ${LABEL_POSTPONED}</span>
+                <div class="date-divider ${dateGroup.friendly ? 'friendly-match-divider' : ''}">
+                    <span class="date-badge">${dateGroup.friendly ? '🤝 Přátelská utkání · ' : '📅 '}${LABEL_POSTPONED}</span>
                     <div class="date-line"></div>
                 </div>
-                <table class="matches-table">
+                <table class="matches-table ${dateGroup.friendly ? 'friendly-matches-table' : ''}">
                     <colgroup>
                         <col style="width: calc(45%);">
                         <col style="width: 5%;">
                         <col style="width: calc(45%);">
                     </colgroup>
                     <thead class="matches-table-header">
-                        <tr><th colspan="3">Zápasy</th></tr>
+                        <tr><th colspan="3">${dateGroup.friendly ? 'Přátelská utkání · mimo ligovou tabulku' : 'Zápasy'}</th></tr>
                     </thead>
                     <tbody>`;
                 
                 for (const match of dateGroup.matches) {
                     const homeTeamName = teams.find(t => t.id === match.homeTeamId)?.name || '???';
                     const awayTeamName = teams.find(t => t.id === match.awayTeamId)?.name || '???';
-                    html += `<tr class="match-row postponed"><td colspan="3" style="text-align:center; padding:12px; color:var(--accent-amber);"><strong>${homeTeamName} vs ${awayTeamName} (Odloženo)</strong></td></tr>`;
+                    html += `<tr class="match-row postponed ${dateGroup.friendly ? 'friendly-match-row' : ''}"><td colspan="3" style="text-align:center; padding:12px; color:var(--accent-amber);"><strong>${homeTeamName} vs ${awayTeamName} (Odloženo)</strong></td></tr>`;
                 }
                 html += `</tbody></table>`;
                 continue;
             }
 
-            const dateValue = new Date(`${dateKey}T12:00:00`);
+            const displayDateKey = dateKey.replace(/^friendly:/, '');
+            const dateValue = new Date(`${displayDateKey}T12:00:00`);
             const formattedDate = Number.isNaN(dateValue.getTime())
-                ? dateKey
+                ? displayDateKey
                 : new Intl.DateTimeFormat('cs-CZ', { day: 'numeric', month: 'numeric', year: 'numeric', timeZone: 'Europe/Prague' }).format(dateValue);
             
             html += `
-            <div class="date-divider date-divider-subtle">
-                <span class="date-badge">📅 ${formattedDate}</span>
+            <div class="date-divider date-divider-subtle ${dateGroup.friendly ? 'friendly-match-divider' : ''}">
+                <span class="date-badge">${dateGroup.friendly ? '🤝 Přátelský zápas · ' : '📅 '}${formattedDate}${dateGroup.friendly ? ' · mimo soutěžní tabulku' : ''}</span>
                 <div class="date-line"></div>
             </div>`;
 
-            html += `<table class="matches-table">
+            html += `<table class="matches-table ${dateGroup.friendly ? 'friendly-matches-table' : ''}">
                     <colgroup>
                         <col style="width: calc(45%);">
                         <col style="width: 5%;">
                         <col style="width: calc(45%);">
                     </colgroup>
                     <thead class="matches-table-header">
-                        <tr><th colspan="3">Zápasy</th></tr>
+                        <tr><th colspan="3">${dateGroup.friendly ? 'Přátelská utkání' : 'Zápasy'}</th></tr>
                     </thead>
                     <tbody>`;
 
             for (const match of dateGroup.matches) {
                 // Najdeme objekty týmů, abychom měli přístup k logům
-                const homeTeamObj = teams.find(t => t.id === match.homeTeamId);
-                const awayTeamObj = teams.find(t => t.id === match.awayTeamId);
+                const homeTeamObj = teams.find(t => String(t.id) === String(match.homeTeamId));
+                const awayTeamObj = teams.find(t => String(t.id) === String(match.awayTeamId));
 
                 const homeTeamName = homeTeamObj?.name || '???';
                 const awayTeamName = awayTeamObj?.name || '???';
+                const friendly = isFriendlyMatch(match);
 
                 const homeLogoUrl = homeTeamObj?.logo ? `/logoteamu/${homeTeamObj.logo}` : '/images/logo.png';
                 const awayLogoUrl = awayTeamObj?.logo ? `/logoteamu/${awayTeamObj.logo}` : '/images/logo.png';
@@ -1576,7 +1652,9 @@ ${await renderUserHeader({
 const matchTime = matchStartPrague?.slice(11, 16) || '';
 const deadlineEpoch = (!matchStarted && matchStartPrague) ? pragueWallTimeToEpoch(matchStartPrague) : null;
 const isPlayoff = match.isPlayoff;
-const tipsBreakdown = matchStarted ? getMatchTipsBreakdown(match, allUsers, selectedSeason, selectedLiga, username, false) : null;
+const tipsBreakdown = matchStarted && !isFriendlyMatch(match)
+    ? getMatchTipsBreakdown(match, allUsers, selectedSeason, selectedLiga, username, false)
+    : null;
 const homeTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.home, match.id, 'home', homeTeamName, false) : '';
 const awayTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.away, match.id, 'away', awayTeamName, false) : '';
 
@@ -1585,7 +1663,7 @@ const awayTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.away, mat
                 } else if (!isPlayoff) {
                     // --- ZÁKLADNÍ ČÁST (Simple Match) ---
                     html += `
-<tr class="match-row simple-match-row ${matchStarted ? 'is-locked' : ''}" data-match-id="${match.id}">
+<tr class="match-row simple-match-row ${matchStarted ? 'is-locked' : ''} ${friendly ? 'friendly-match-row' : ''}" data-match-id="${match.id}">
     <td style="width: calc(45%);">
         <button type="button" class="team-link home-btn ${selectedWinner === "home" ? "selected" : ""}" data-winner="home" ${matchStarted ? 'disabled' : ''}>
             <div class="team-info-row">
@@ -1595,7 +1673,7 @@ const awayTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.away, mat
         </button>
         ${homeTipsHtml}
     </td>
-    <td class="vs"><div class="vs-inner match-vs-clickable" onclick="openMatchDetailModal('${escapeHtmlGlobal(String(match.id))}')" title="Detail zápasu" role="button" tabindex="0"><span class="match-vs">${vsText}</span>${matchTime ? `<span class="match-time">${matchTime}</span>` : ''}${deadlineEpoch ? `<span class="match-deadline" data-deadline-epoch="${deadlineEpoch}" title="Uzávěrka tipování"></span>` : ''}</div></td>
+    <td class="vs"><div class="vs-inner match-vs-clickable" onclick="openMatchDetailModal('${escapeHtmlGlobal(String(match.id))}')" title="Detail zápasu" role="button" tabindex="0"><span class="match-vs">${vsText}</span>${matchTime ? `<span class="match-time">${matchTime}</span>` : ''}${friendly ? '<span class="friendly-match-badge">Přátelský</span>' : ''}${deadlineEpoch ? `<span class="match-deadline" data-deadline-epoch="${deadlineEpoch}" title="Uzávěrka tipování"></span>` : ''}</div></td>
     <td style="width: calc(45%);">
         <button type="button" class="team-link away-btn ${selectedWinner === "away" ? "selected" : ""}" data-winner="away" ${matchStarted ? 'disabled' : ''}>
             <div class="team-info-row" style="justify-content: flex-end; width:100%;">
@@ -1700,6 +1778,46 @@ const awayTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.away, mat
                 }
             }
             html += `</tbody></table>`;
+        }
+
+        const finishedFriendlyMatches = matches
+            .filter(match => isFriendlyMatch(match) && match.result && String(match.season) === String(selectedSeason))
+            .filter(match => selectedLiga === FRIENDLY_LEAGUE_NAME || String(match.liga) === String(selectedLiga))
+            .filter(match => selectedLiga !== FRIENDLY_LEAGUE_NAME || isVisibleFriendlyMatch(match, publicFriendlyTeamIds))
+            .sort((a, b) => new Date(b.datetime || b.date) - new Date(a.datetime || a.date));
+
+        if (finishedFriendlyMatches.length > 0) {
+            html += `
+            <div class="date-divider friendly-match-divider" style="margin-top: 24px;">
+                <span class="date-badge">🤝 ${selectedLiga === FRIENDLY_LEAGUE_NAME ? 'Odehraná přátelská utkání · body tipérů' : 'Odehraná přátelská utkání'}</span>
+                <div class="date-line"></div>
+            </div>
+            <div class="friendly-results-list">`;
+
+            finishedFriendlyMatches.forEach(match => {
+                const homeTeam = teams.find(team => String(team.id) === String(match.homeTeamId));
+                const awayTeam = teams.find(team => String(team.id) === String(match.awayTeamId));
+                const tipScores = selectedLiga === FRIENDLY_LEAGUE_NAME
+                    ? getFriendlyMatchTipScores(match, allUsers, selectedSeason, selectedLiga)
+                    : [];
+                const scoreBadgesHtml = tipScores.map(({ username: tipper, points }) => `
+                    <span style="display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border:1px solid var(--border-subtle); border-radius:999px; color:var(--text-muted); font-size:12px; font-weight:700;">
+                        <span>${escapeHtmlGlobal(tipper)}</span><strong>${points} b.</strong>
+                    </span>`).join('');
+                const decisionLabel = getMatchDecisionLabel(match.result);
+
+                html += `
+                <div class="friendly-result-card" style="margin-bottom:10px; padding:12px; border:1px solid var(--border-subtle); border-radius:12px; background:var(--bg-card);">
+                    <div style="display:flex; align-items:center; justify-content:center; gap:10px; text-align:center; font-weight:700;">
+                        <span>${escapeHtmlGlobal(homeTeam?.name || '???')}</span>
+                        <span style="white-space:nowrap;">${escapeHtmlGlobal(formatMatchScore(match.result))}${decisionLabel ? ` <small style="color:var(--text-muted);">${escapeHtmlGlobal(decisionLabel)}</small>` : ''}</span>
+                        <span>${escapeHtmlGlobal(awayTeam?.name || '???')}</span>
+                    </div>
+                    ${scoreBadgesHtml ? `<div style="display:flex; justify-content:center; flex-wrap:wrap; gap:6px; margin-top:9px;">${scoreBadgesHtml}</div>` : ''}
+                </div>`;
+            });
+
+            html += `</div>`;
         }
 
         html += `</section></main><script>
@@ -1808,13 +1926,14 @@ document.addEventListener('DOMContentLoaded', () => {
 // =========================================================
 router.get('/history', requireLogin, async (req, res) => {
     try {
-        const { TransferLeagues, Leagues, Matches } = require('../utils/mongoDataAccess');
+        const { TransferLeagues, Leagues, Matches, Teams } = require('../utils/mongoDataAccess');
 
-        const [allSeasonData, matches, transferLeaguesData, brandings] = await Promise.all([
+        const [allSeasonData, matches, transferLeaguesData, brandings, allTeams] = await Promise.all([
             Leagues.findAll().catch(err => { console.error('Chyba načtení Leagues:', err); return {}; }),
             Matches.findAll().catch(err => { console.error('Chyba načtení Matches:', err); return []; }),
             TransferLeagues.findAll().catch(err => { console.error('Chyba načtení TransferLeagues:', err); return {}; }),
-            LeagueBrandings.findAll().catch(err => { console.error('Chyba načtení LeagueBrandings:', err); return []; })
+            LeagueBrandings.findAll().catch(err => { console.error('Chyba načtení LeagueBrandings:', err); return []; }),
+            Teams.findAll().catch(err => { console.error('Chyba načtení Teams:', err); return []; })
         ]);
 
         const isTransferEnabled = (season, leagueName) => {
@@ -1851,6 +1970,41 @@ router.get('/history', requireLogin, async (req, res) => {
                     }
                 }
             });
+        }
+
+        const friendlyMatchCounts = new Map();
+        const friendlySeasons = [...new Set((Array.isArray(matches) ? matches : [])
+            .filter(match => isFriendlyMatch(match) && match.season)
+            .map(match => String(match.season)))];
+        await Promise.all(friendlySeasons.map(async season => {
+            const allowedLeagues = await getAllowedLeagues(season);
+            const publicTeamIds = new Set((Array.isArray(allTeams) ? allTeams : [])
+                .filter(team => String(team.season) === season && allowedLeagues.includes(team.liga))
+                .map(team => String(team.id)));
+            const matchCount = matches.filter(match =>
+                String(match.season) === season &&
+                isFriendlyMatch(match) &&
+                isVisibleFriendlyMatch(match, publicTeamIds)
+            ).length;
+            friendlyMatchCounts.set(season, matchCount);
+        }));
+
+        for (const [season, matchCount] of friendlyMatchCounts) {
+            if (!matchCount) continue;
+            const key = `${season}_${FRIENDLY_LEAGUE_NAME}`;
+            historyMap.set(key, {
+                season,
+                liga: FRIENDLY_LEAGUE_NAME,
+                hasTransfers: false,
+                matchCount
+            });
+        }
+
+        for (const [key, entry] of historyMap) {
+            if (entry.liga !== FRIENDLY_LEAGUE_NAME) continue;
+            entry.matchCount = friendlyMatchCounts.get(String(entry.season)) || 0;
+            entry.hasTransfers = false;
+            if (!entry.matchCount) historyMap.delete(key);
         }
 
         const history = Array.from(historyMap.values());
@@ -1919,6 +2073,7 @@ router.get('/history', requireLogin, async (req, res) => {
             `;
 
             for (const entry of leagues) {
+                const isFriendlyLeague = entry.liga === FRIENDLY_LEAGUE_NAME;
                 const branding = findLeagueBranding(brandings, entry.liga, entry.season);
                 const logo = getLeagueBrandingImageFilename(branding?.logo);
                 const brandingAttributes = branding
@@ -1935,17 +2090,16 @@ router.get('/history', requireLogin, async (req, res) => {
                         
                         <div class="league-stats" style="display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--text-muted);">
                             <span>🏆 <strong>${entry.matchCount}</strong> zápasů</span>
-                            ${entry.hasTransfers
+                            ${!isFriendlyLeague && (entry.hasTransfers
                     ? '<span style="color: var(--accent-green);">📜 Přestupy dostupné</span>'
-                    : '<span style="color: var(--text-dim);">📜 Přestupy nedostupné</span>'
-                }
+                    : '<span style="color: var(--text-dim);">📜 Přestupy nedostupné</span>') || ''}
                         </div>
 
-                        <div class="league-actions" style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                        <div class="league-actions" style="display: grid; grid-template-columns: ${isFriendlyLeague ? '1fr' : '1fr 1fr'}; gap: 8px;">
                             <a href="/history/a/?liga=${encodeURIComponent(entry.liga)}&season=${encodeURIComponent(entry.season)}" class="btn-secondary" style="font-size: 12px; padding: 8px 10px; text-align: center;">
-                                ⚽ Zápasy
+                                ${isFriendlyLeague ? '🤝 Přátelská utkání' : '⚽ Zápasy'}
                             </a>
-                            <a href="/history/table/?liga=${encodeURIComponent(entry.liga)}&season=${encodeURIComponent(entry.season)}" class="btn-secondary" style="font-size: 12px; padding: 8px 10px; text-align: center;">
+                            ${!isFriendlyLeague ? `<a href="/history/table/?liga=${encodeURIComponent(entry.liga)}&season=${encodeURIComponent(entry.season)}" class="btn-secondary" style="font-size: 12px; padding: 8px 10px; text-align: center;">
                                 📊 Tabulka
                             </a>
                             ${entry.hasTransfers
@@ -1959,6 +2113,7 @@ router.get('/history', requireLogin, async (req, res) => {
                             <a href="/history/roster?liga=${encodeURIComponent(entry.liga)}&season=${encodeURIComponent(entry.season)}" class="btn-secondary" style="font-size: 12px; padding: 8px 10px; text-align: center;">
                                 👥 Soupisky
                             </a>
+                            ` : ''}
                         </div>
                     </div>
                 `;
@@ -2003,6 +2158,9 @@ router.get('/history', requireLogin, async (req, res) => {
 // =========================================================
 router.get('/history/prestupy', requireLogin, async (req, res) => {
     try {
+        if (req.query.liga === FRIENDLY_LEAGUE_NAME && req.query.season) {
+            return res.redirect(`/history/a?liga=${encodeURIComponent(req.query.liga)}&season=${encodeURIComponent(req.query.season)}`);
+        }
         const { Transfers, TransferLeagues, Teams, Leagues } = require('../utils/mongoDataAccess');
         const transfersData = await Transfers.findAll();
         const transferLeaguesData = await TransferLeagues.findAll();
@@ -2221,8 +2379,26 @@ router.get('/history/a', requireLogin, async (req, res) => {
         const { TransferLeagues } = require('../utils/mongoDataAccess');
         const transferLeaguesData = await TransferLeagues.findAll().catch(() => ({}));
         const hasTransferLeagues = isTransferEnabledForSeason(transferLeaguesData, selectedSeason, selectedLiga);
+        const isFriendlyLeague = selectedLiga === FRIENDLY_LEAGUE_NAME;
+        const allowedLeagues = isFriendlyLeague ? await getAllowedLeagues(selectedSeason) : [];
+        const publicFriendlyTeamIds = new Set(teams
+            .filter(team => allowedLeagues.includes(team.liga))
+            .map(team => String(team.id)));
 
-        const usersWithTips = allUsers.filter(u => u.tips?.[selectedSeason]?.[selectedLiga]?.length > 0).sort((a, b) => a.username.localeCompare(b.username));
+        const historyMatches = matches.filter(match =>
+            String(match.season) === String(selectedSeason) &&
+            (isFriendlyLeague
+                ? isFriendlyMatch(match)
+                : String(match.liga) === String(selectedLiga)) &&
+            (!isFriendlyLeague || isVisibleFriendlyMatch(match, publicFriendlyTeamIds))
+        );
+        const usersWithTips = allUsers.filter(user => historyMatches.some(match => {
+            if (isFriendlyMatch(match)) {
+                return isFriendlyLeague && getFriendlyMatchTip(user, match, selectedSeason);
+            }
+            const tips = user.tips?.[selectedSeason]?.[selectedLiga];
+            return Array.isArray(tips) && tips.some(tip => String(tip.matchId) === String(match.id));
+        })).sort((a, b) => a.username.localeCompare(b.username));
         const initialUser = usersWithTips.find(u => u.username === username) ? username : (usersWithTips[0]?.username || "");
 
         let html = `
@@ -2257,16 +2433,18 @@ ${await renderUserHeader({
         <a class="segmented-btn" href="/">Aktuální sezóna</a>
         <a class="segmented-btn" href="/history">← Zpět na výběr</a>
         <a class="segmented-btn active" href="/history/a/?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}">Tipy zápasů</a>
-        <a class="segmented-btn" href="/history/table/?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}">Tipy tabulky</a>
-        ${hasTransferLeagues
+        ${!isFriendlyLeague ? `<a class="segmented-btn" href="/history/table/?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}">Tipy tabulky</a>` : ''}
+        ${!isFriendlyLeague && hasTransferLeagues
             ? `<a class="segmented-btn" href="/history/prestupy?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}">📜 Přestupy</a>`
             : ''
         }
-        <a class="segmented-btn" href="/history/roster?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}">👥 Soupisky</a>
+        ${!isFriendlyLeague ? `<a class="segmented-btn" href="/history/roster?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}">👥 Soupisky</a>` : ''}
     </div>
 </div>
 `;
-        html += await generateLeftPanel(data, true);
+        html += isFriendlyLeague
+            ? renderFriendlyTipsLeftPanel(matches, allUsers, selectedSeason, selectedLiga, publicFriendlyTeamIds)
+            : await generateLeftPanel(data, true);
         html += `<script>
         const globalStatsData = ${JSON.stringify(userStats)};
 
@@ -2350,8 +2528,8 @@ function toggleSeriesDetails(btn) {
 
         html += `   </select></div></div>`;
 
-        const groupedMatches = matches
-            .filter(m => m.liga === selectedLiga && m.result && m.season === selectedSeason)
+        const groupedMatches = historyMatches
+            .filter(match => match.result)
             .sort((a, b) => new Date(b.datetime) - new Date(a.datetime))
             .reduce((groups, match) => {
                 const dateTime = match.datetime || match.date || "Neznámý čas";
@@ -2362,7 +2540,9 @@ function toggleSeriesDetails(btn) {
             }, {});
 
         const renderUserTip = (u, match, type) => {
-            const userTip = u.tips?.[selectedSeason]?.[selectedLiga]?.find(t => Number(t.matchId) === Number(match.id));
+            const userTip = isFriendlyMatch(match)
+                ? (isFriendlyLeague ? getFriendlyMatchTip(u, match, selectedSeason) : null)
+                : u.tips?.[selectedSeason]?.[selectedLiga]?.find(t => Number(t.matchId) === Number(match.id));
             const selectedWinner = userTip?.winner;
             const bo = match.bo || 1;
             const isPlayoffBo1 = match.isPlayoff && bo === 1;
@@ -2370,10 +2550,13 @@ function toggleSeriesDetails(btn) {
             const safeUser = u.username.replace(/[^a-zA-Z0-9]/g, '_');
             const isInitial = u.username === initialUser;
 
-            let earnedPoints = 0;
-            let isCorrectTip = selectedWinner === match.result?.winner;
+            const friendlyPoints = isFriendlyMatch(match) ? getFriendlyMatchTipPoints(match, userTip) : null;
+            let earnedPoints = friendlyPoints ?? 0;
+            let isCorrectTip = isFriendlyMatch(match)
+                ? friendlyPoints === 1
+                : selectedWinner === match.result?.winner;
 
-            if (isCorrectTip) {
+            if (!isFriendlyMatch(match) && isCorrectTip) {
                 if (!match.isPlayoff) {
                     earnedPoints = 1;
                 } else if (isPlayoffBo1) {
@@ -2462,13 +2645,13 @@ function toggleSeriesDetails(btn) {
                     <col style="width: calc(45%);">
                 </colgroup>
                 <thead class="matches-table-header">
-                    <tr><th colspan="3">Výsledky & Tipy</th></tr>
+                    <tr><th colspan="3">${isFriendlyLeague ? 'Výsledky a body tipérů' : 'Výsledky & Tipy'}</th></tr>
                 </thead>
                 <tbody>`;
 
             for (const match of matchesOnDate) {
-                const homeTeamObj = teams.find(t => t.id === match.homeTeamId);
-                const awayTeamObj = teams.find(t => t.id === match.awayTeamId);
+                const homeTeamObj = teams.find(t => String(t.id) === String(match.homeTeamId));
+                const awayTeamObj = teams.find(t => String(t.id) === String(match.awayTeamId));
 
                 const homeTeamName = homeTeamObj?.name || '???';
                 const awayTeamName = awayTeamObj?.name || '???';
@@ -2482,9 +2665,15 @@ function toggleSeriesDetails(btn) {
                 let homeCellItems = "", awayCellItems = "", scoreCellHTML = "";
                 let initHomeClass = "", initAwayClass = "";
 
-                const tipsBreakdown = getMatchTipsBreakdown(match, allUsers, selectedSeason, selectedLiga, username, true);
-                const homeTipsHtml = renderMatchTipsSide(tipsBreakdown.home, match.id, 'home', homeTeamName, true);
-                const awayTipsHtml = renderMatchTipsSide(tipsBreakdown.away, match.id, 'away', awayTeamName, true);
+                const tipsBreakdown = isFriendlyMatch(match)
+                    ? null
+                    : getMatchTipsBreakdown(match, allUsers, selectedSeason, selectedLiga, username, true);
+                const homeTipsHtml = tipsBreakdown
+                    ? renderMatchTipsSide(tipsBreakdown.home, match.id, 'home', homeTeamName, true)
+                    : '';
+                const awayTipsHtml = tipsBreakdown
+                    ? renderMatchTipsSide(tipsBreakdown.away, match.id, 'away', awayTeamName, true)
+                    : '';
 
                 usersWithTips.forEach(u => {
                     const homeRes = renderUserTip(u, match, 'home');
@@ -2530,9 +2719,10 @@ function toggleSeriesDetails(btn) {
         </div>
     </td>
         <td class="vs">
-        <div class="vs-inner vs-history" onclick="openMatchDetailModal('${escapeHtmlGlobal(String(match.id))}', { liga: '${escapeHtmlGlobal(selectedLiga)}', season: '${escapeHtmlGlobal(selectedSeason)}' })" title="Detail zápasu" role="button" tabindex="0" style="cursor: pointer;">
+                <div class="vs-inner vs-history" onclick="openMatchDetailModal('${escapeHtmlGlobal(String(match.id))}', { liga: '${escapeHtmlGlobal(selectedLiga)}', season: '${escapeHtmlGlobal(selectedSeason)}' })" title="Detail zápasu" role="button" tabindex="0" style="cursor: pointer;">
             <span class="match-vs">${match.result?.scoreHome ?? 0}:${match.result?.scoreAway ?? 0}</span>
             ${decisionLabel ? `<span class="vs-ot">${decisionLabel}</span>` : ''}
+            ${isFriendlyMatch(match) ? '<span class="match-friendly-label" title="Body se započítávají pouze do přátelské soutěže">🤝 přátelský</span>' : ''}
             ${matchTime ? `<span class="match-time">${matchTime}</span>` : ''}
         </div>
     </td>
@@ -2624,6 +2814,9 @@ function toggleSeriesDetails(btn) {
 router.get('/history/table', requireLogin, async (req, res) => {
     try {
         if (!req.query.liga || !req.query.season) return res.redirect('/history');
+        if (req.query.liga === FRIENDLY_LEAGUE_NAME) {
+            return res.redirect(`/history/a?liga=${encodeURIComponent(req.query.liga)}&season=${encodeURIComponent(req.query.season)}`);
+        }
 
         const data = await prepareDashboardData(req, true);
         const { username, selectedSeason, selectedLiga, sortedGroupKeys, groupedTeams, globalRealRankMap, allUsers, tableTips, isTipsLocked } = data;
@@ -2807,6 +3000,9 @@ ${await renderUserHeader({
 router.get('/history/roster', requireLogin, async (req, res) => {
     try {
         if (!req.query.liga || !req.query.season) return res.redirect('/history');
+        if (req.query.liga === FRIENDLY_LEAGUE_NAME) {
+            return res.redirect(`/history/a?liga=${encodeURIComponent(req.query.liga)}&season=${encodeURIComponent(req.query.season)}`);
+        }
 
         const selectedGroup = req.query.group ? parseInt(req.query.group) : null;
 
@@ -3079,6 +3275,9 @@ router.get("/prestupy", requireLogin, async (req, res) => {
 
         // 1. ZAVOLÁME MOZEK, KTERÝ VŠE VYPOČÍTÁ BĚHEM MILISEKUNDY
         const data = await prepareDashboardData(req);
+        if (data.selectedLiga === FRIENDLY_LEAGUE_NAME) {
+            return res.redirect(`/?liga=${encodeURIComponent(data.selectedLiga)}&season=${encodeURIComponent(data.selectedSeason)}`);
+        }
 
         // 2. VYBALÍME SI PROMĚNNÉ, KTERÉ POTŘEBUJE HTML (Destructuring)
         const {
@@ -4355,6 +4554,10 @@ router.get("/image-exporter", requireLogin, async (req, res) => {
     const selectedLiga = escapeHtml(req.query.liga && uniqueLeagues.includes(req.query.liga)
         ? req.query.liga
         : (allowedLeagues.find(l => uniqueLeagues.includes(l)) || uniqueLeagues[0] || "Neurčeno"));
+    const navigationLeagues = uniqueLeagues.filter(league => league !== FRIENDLY_LEAGUE_NAME);
+    const navigationLiga = navigationLeagues.includes(selectedLiga)
+        ? selectedLiga
+        : (allowedLeagues.find(league => navigationLeagues.includes(league)) || navigationLeagues[0] || '');
     
     // EXPORTER: Filtrování týmů podle vybrané ligy/sezóny v dropdownu (default: všechny)
     const exporterLiga = escapeHtml(req.query.exporterLiga || "all");
@@ -5254,8 +5457,8 @@ ${renderNotificationScript(req.session.csrfToken || '')}
 <body class="usersite">
 ${await renderUserHeader({
     username: username,
-    selectedLiga: selectedLiga,
-    uniqueLeagues: uniqueLeagues,
+    selectedLiga: navigationLiga,
+    uniqueLeagues: navigationLeagues,
     activeTab: 'exporter',
     csrfToken: req.session.csrfToken || '',
     timeWidgetHtml: await generateTimeWidget()
@@ -6428,16 +6631,21 @@ router.get('/api/recent-activity', requireLogin, async (req, res) => {
             const homeTeam = allTeams.find(t => String(t.id) === String(m.homeTeamId));
             const awayTeam = allTeams.find(t => String(t.id) === String(m.awayTeamId));
             const userTip = userTips.find(t => String(t.matchId) === String(m.id));
-            const pts = calculatePoints(userTip, m);
+            const friendly = isFriendlyMatch(m);
+            const pts = friendly
+                ? (getFriendlyMatchTipPoints(m, userTip) ?? 0)
+                : calculatePoints(userTip, m);
             totalEarned += pts;
 
             let homeTipsCount = 0;
             let awayTipsCount = 0;
-            allUsers.forEach(u => {
-                const tip = u.tips?.[selectedSeason]?.[selectedLiga]?.find(t => String(t.matchId) === String(m.id));
-                if (tip?.winner === 'home') homeTipsCount++;
-                else if (tip?.winner === 'away') awayTipsCount++;
-            });
+            if (!friendly) {
+                allUsers.forEach(u => {
+                    const tip = u.tips?.[selectedSeason]?.[selectedLiga]?.find(t => String(t.matchId) === String(m.id));
+                    if (tip?.winner === 'home') homeTipsCount++;
+                    else if (tip?.winner === 'away') awayTipsCount++;
+                });
+            }
 
             const pickedTeamName = userTip?.winner === 'home'
                 ? homeTeam?.name
@@ -6457,10 +6665,11 @@ router.get('/api/recent-activity', requireLogin, async (req, res) => {
                 decidedIn: m.result.decidedIn ?? null,
                 overtimeSplitUnavailable: m.result.overtimeSplitUnavailable === true,
                 winner: m.result.winner,
-                userPicked: pickedTeamName,
+                isFriendly: friendly,
+                userPicked: friendly ? null : pickedTeamName,
                 isCorrect: pts > 0,
                 points: pts,
-                community: { home: homeTipsCount, away: awayTipsCount }
+                community: friendly ? null : { home: homeTipsCount, away: awayTipsCount }
             };
         });
 
@@ -6664,7 +6873,8 @@ router.get('/calendar', requireLogin, async (req, res) => {
                     const awayName = awayTeam?.name || '???';
                     const time = (toPragueDateTime(m.datetime || m.date) || '').slice(11, 16);
                     const result = formatMatchScore(m.result);
-                    const typeBadge = m.isPlayoff ? `Playoff${m.bo > 1 ? ` BO${m.bo}` : ''}` : 'Základní část';
+                    const friendly = isFriendlyMatch(m);
+                    const typeBadge = friendly ? 'Přátelský' : m.isPlayoff ? `Playoff${m.bo > 1 ? ` BO${m.bo}` : ''}` : 'Základní část';
                     const ligaName = escapeHtmlGlobal(String(m.liga || ''));
                     return `
                     <div class="cal-match-row" onclick="openMatchDetailModal('${escapeHtmlGlobal(String(m.id))}', { liga: '${ligaName}', season: '${escapeHtmlGlobal(String(m.season || selectedSeason))}', showMainLink: true })" role="button" tabindex="0" title="Detail zápasu">
@@ -6672,7 +6882,7 @@ router.get('/calendar', requireLogin, async (req, res) => {
                         <span class="cal-match-liga">${ligaName}</span>
                         <span class="cal-match-teams">${escapeHtmlGlobal(homeName)} <span class="cal-vs">vs</span> ${escapeHtmlGlobal(awayName)}</span>
                         ${result ? `<span class="cal-match-score">${result}</span>` : ''}
-                        <span class="cal-match-type">${typeBadge}</span>
+                        <span class="cal-match-type ${friendly ? 'cal-match-type--friendly' : ''}" ${friendly ? 'title="Přátelské utkání – nezapočítává se do ligové tabulky ani týmových bodů"' : ''}>${typeBadge}</span>
                     </div>`;
                 }).join('')}
             </div>`;
@@ -6790,16 +7000,32 @@ router.get('/api/match-detail', requireLogin, async (req, res) => {
         const match = allMatches.find(m =>
             String(m.id) === String(matchId) &&
             String(m.season) === String(selectedSeason) &&
-            String(m.liga) === String(selectedLiga)
+            (selectedLiga === FRIENDLY_LEAGUE_NAME
+                ? isFriendlyMatch(m)
+                : String(m.liga) === String(selectedLiga))
         );
         if (!match) return res.status(404).json({ error: 'Zápas nenalezen.' });
 
         const homeTeam = allTeams.find(t => String(t.id) === String(match.homeTeamId));
         const awayTeam = allTeams.find(t => String(t.id) === String(match.awayTeamId));
+        const publicFriendlyTeamIds = new Set(allTeams
+            .filter(team => team.season === selectedSeason && allowedLeagues.includes(team.liga))
+            .map(team => String(team.id)));
+        if (selectedLiga === FRIENDLY_LEAGUE_NAME &&
+            (!homeTeam || !awayTeam || !isVisibleFriendlyMatch(match, publicFriendlyTeamIds))) {
+            return res.status(404).json({ error: 'Zápas nenalezen.' });
+        }
+        const isVisibleInFriendlyLeague = otherMatch => selectedLiga !== FRIENDLY_LEAGUE_NAME || (
+            isFriendlyMatch(otherMatch)
+                ? isVisibleFriendlyMatch(otherMatch, publicFriendlyTeamIds)
+                : allowedLeagues.includes(otherMatch.liga)
+        );
         const username = req.session.user;
         const currentUser = allUsers.find(u => u.username === username);
-        const myTips = currentUser?.tips?.[selectedSeason]?.[selectedLiga] || [];
-        const myTip = myTips.find(t => String(t.matchId) === String(match.id)) || null;
+        const myTip = isFriendlyMatch(match)
+            ? getFriendlyMatchTip(currentUser, match, selectedSeason)
+            : currentUser?.tips?.[selectedSeason]?.[selectedLiga]
+                ?.find(t => String(t.matchId) === String(match.id)) || null;
 
         const matchStartPrague = toPragueDateTime(match.datetime || match.date);
         const currentPragueTimeISO = toPragueDateTime(new Date());
@@ -6837,14 +7063,14 @@ router.get('/api/match-detail', requireLogin, async (req, res) => {
 
         // H2H ve vybrané lize (respektuje párování)
         const h2hMatches = allMatches
-            .filter(m => String(m.liga) === String(selectedLiga) && m.result &&
-                String(m.id) !== String(match.id) && isH2HPair(m))
+            .filter(m => (String(m.liga) === String(selectedLiga) || (selectedLiga === FRIENDLY_LEAGUE_NAME && isFriendlyMatch(m))) && m.result &&
+                String(m.id) !== String(match.id) && isH2HPair(m) && isVisibleInFriendlyLeague(m))
             .sort(sortDesc);
 
         // H2H z ostatních lig (spárované týmy) – bonus, max 20 nejnovějších
         const h2hOtherMatches = allMatches
-            .filter(m => String(m.liga) !== String(selectedLiga) && m.result &&
-                String(m.id) !== String(match.id) && isH2HPair(m))
+            .filter(m => (String(m.liga) !== String(selectedLiga) && !(selectedLiga === FRIENDLY_LEAGUE_NAME && isFriendlyMatch(m))) && m.result &&
+                String(m.id) !== String(match.id) && isH2HPair(m) && isVisibleInFriendlyLeague(m))
             .sort(sortDesc)
             .slice(0, 20);
 
@@ -6856,6 +7082,7 @@ router.get('/api/match-detail', requireLogin, async (req, res) => {
                 date: toPragueDateTime(m.datetime || m.date),
                 season: m.season,
                 liga: m.liga,
+                isFriendly: isFriendlyMatch(m),
                 isPlayoff: !!m.isPlayoff,
                 bo: m.bo || 1,
                 homeTeamId: m.homeTeamId,
@@ -6931,6 +7158,7 @@ router.get('/api/match-detail', requireLogin, async (req, res) => {
                 datetime: matchStartPrague,
                 liga: match.liga,
                 season: match.season,
+                isFriendly: isFriendlyMatch(match),
                 isPlayoff: !!match.isPlayoff,
                 bo: match.bo || 1,
                 postponed: !!match.postponed,

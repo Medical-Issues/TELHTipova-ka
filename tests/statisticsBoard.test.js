@@ -52,3 +52,33 @@ test('statistics board classifies a legacy non-overtime result as regulation', (
     assert.equal(payload.tips[0].decidedIn, 'REG');
     assert.equal(payload.tips[0].overtimeSplitUnavailable, false);
 });
+
+test('statistics board includes friendly-match tips as a separate league', () => {
+    const payload = buildStatisticsBoard({
+        users: [{
+            username: 'Tester',
+            tips: {
+                '2025/26': {
+                    'Přátelský zápas': [{ matchId: 13, winner: 'away' }]
+                }
+            }
+        }],
+        matches: [{
+            id: 13,
+            season: '2025/26',
+            liga: 'Přátelský zápas',
+            isFriendly: true,
+            homeTeamId: 1,
+            awayTeamId: 2,
+            result: { scoreHome: 1, scoreAway: 2, winner: 'away' }
+        }],
+        teams: [],
+        tableTips: {},
+        viewer: 'Tester',
+        preferredSeason: '2025/26'
+    });
+
+    assert.equal(payload.tips.length, 1);
+    assert.equal(payload.tips[0].league, 'Přátelský zápas');
+    assert.equal(payload.tips[0].points, 1);
+});

@@ -48,6 +48,26 @@ test('applies criteria in order and recalculates the mini-table for the remainin
     assert.deepEqual(ranked.map(entry => entry.id), [1, 4, 2, 3]);
 });
 
+test('excludes friendly results from head-to-head tie-breaks', () => {
+    const teams = [
+        team(2, { points: 10, tiebreaker: 0 }),
+        team(1, { points: 10, tiebreaker: 0 })
+    ];
+    const friendlyMatch = {
+        ...match(1, 2, 5, 0),
+        isFriendly: true
+    };
+
+    const ranked = rankTeams(teams, {
+        season: 'season',
+        liga: 'league',
+        matches: [friendlyMatch],
+        criteria: ['points', 'headToHeadPoints']
+    });
+
+    assert.deepEqual(ranked.map(entry => entry.id), [2, 1]);
+});
+
 test('supports configurable regulation wins and other generic criteria', () => {
     const teams = [
         team(1, { points: 9, regulationWins: 2, gf: 9, ga: 3 }),

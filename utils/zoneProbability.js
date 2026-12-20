@@ -1,5 +1,6 @@
 const {calculateClinchStatusesForGroup } = require('./clinchStatus');
 const { rankTeams, getStandingsCriteria } = require('./standings');
+const { isFriendlyMatch } = require('./matchType');
 
 const ZONE_CACHE = new Map();
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 minut (klíč obsahuje stavy zápasů, takže při novém výsledku se přepočítá hned)
@@ -7,7 +8,7 @@ const CACHE_TTL_MS = 60 * 60 * 1000; // 60 minut (klíč obsahuje stavy zápasů
 function getCacheKey(teams, leagueObj, matches, season, liga) {
     const teamIds = teams.map(t => t.id).sort().join(',');
     const matchIds = matches
-        .filter(m => m.season === season && m.liga === liga && !m.isPlayoff)
+        .filter(m => m.season === season && m.liga === liga && !m.isPlayoff && !isFriendlyMatch(m))
         .map(m => `${m.id}:${m.result ? JSON.stringify([
             m.result.scoreHome,
             m.result.scoreAway,
@@ -57,7 +58,16 @@ function generateMissingMatches(teams, existingMatches, season, liga, leagueObj)
     const isMultigroup = leagueObj?.isMultigroup === true;
     const groupCount = isMultigroup ? (Number(leagueObj?.groupCount) || 2) : 1;
     const totalMatches = Number(leagueObj?.maxMatches) || 0;
-    if (totalMatches === 0) return existingMatches;
+    if (totalMatches === 0) {
+        return (existingMatches || []).filter(match =>
+            match.season === season &&
+            match.liga === liga &&
+            !match.isPlayoff &&
+            !isFriendlyMatch(match) &&
+            teamIds.includes(Number(match.homeTeamId)) &&
+            teamIds.includes(Number(match.awayTeamId))
+        );
+    }
     
     // Pro multigroup ligy: totalMatches je pro celou ligu, musíme vydělit počtem skupin
     const matchesPerGroup = groupCount > 1 ? Math.ceil(totalMatches / groupCount) : totalMatches;
@@ -86,7 +96,7 @@ function generateMissingMatches(teams, existingMatches, season, liga, leagueObj)
     });
     
     (existingMatches || []).forEach(m => {
-        if (m.season !== season || m.liga !== liga || m.isPlayoff) return;
+        if (m.season !== season || m.liga !== liga || m.isPlayoff || isFriendlyMatch(m)) return;
         const homeId = Number(m.homeTeamId);
         const awayId = Number(m.awayTeamId);
         if (!teamIds.includes(homeId) || !teamIds.includes(awayId)) return;
@@ -184,6 +194,7 @@ function generateMissingMatches(teams, existingMatches, season, liga, leagueObj)
         m.season === season &&
         m.liga === liga &&
         !m.isPlayoff &&
+        !isFriendlyMatch(m) &&
         teamIds.includes(Number(m.homeTeamId)) &&
         teamIds.includes(Number(m.awayTeamId))
     );
@@ -225,7 +236,7 @@ function calculateZoneProbabilities(teams, leagueObj, matches, season, liga, sco
 
     const totalRemaining = remainingMatches.length;
     const playedMatches = (matches || []).filter(m => 
-        m.season === season && m.liga === liga && !m.isPlayoff && m.result
+        m.season === season && m.liga === liga && !m.isPlayoff && !isFriendlyMatch(m) && m.result
     );
     const expectedMatches = Number(leagueObj?.maxMatches) || 0;
     const isSeasonFinished = expectedMatches > 0 && playedMatches.length >= expectedMatches;
@@ -299,7 +310,7 @@ function calculateZoneProbabilities(teams, leagueObj, matches, season, liga, sco
 
     const criteria = getStandingsCriteria(leagueObj, 'group');
     const playedMatchesForSim = (matches || []).filter(m =>
-        m.season === season && m.liga === liga && !m.isPlayoff && m.result &&
+        m.season === season && m.liga === liga && !m.isPlayoff && !isFriendlyMatch(m) && m.result &&
         teamIds.includes(Number(m.homeTeamId)) && teamIds.includes(Number(m.awayTeamId))
     );
 
