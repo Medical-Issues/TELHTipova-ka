@@ -16,6 +16,7 @@ const { buildTeamStatisticsOverview, buildTeamStatisticsDetail } = require('../u
 const { formatMatchScore, getMatchDecisionLabel, serializePlayedMatch } = require('../utils/matchDecision');
 const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, isVisibleFriendlyMatch } = require('../utils/matchType');
 const { getFriendlyMatchTip, getFriendlyMatchTipPoints, getFriendlyMatchTipScores, getFriendlyMatchTipLeaderboard } = require('../utils/friendlyMatchTips');
+const { getZoneProbabilityJob } = require('../utils/zoneProbabilityService');
 const {
     getLeagueBrandingImageFilename,
     findLeagueBranding,
@@ -6174,6 +6175,22 @@ ${header}
         console.error('Chyba při načítání statistik:', error);
         res.status(500).send('Statistiky se teď nechtějí spočítat, server dostal křeč do lýtka.');
     }
+});
+
+router.get('/api/zone-probabilities/:jobId', requireLogin, (req, res) => {
+    const jobId = req.params.jobId;
+    if (typeof jobId !== 'string' || !/^[a-f0-9]{64}$/.test(jobId)) {
+        return res.status(400).json({ error: 'Neplatný identifikátor výpočtu.' });
+    }
+
+    const job = getZoneProbabilityJob(jobId);
+    if (!job) return res.status(404).json({ error: 'Výpočet pravděpodobností už není dostupný.' });
+    if (job.status === 'failed') {
+        return res.status(500).json({ status: 'failed' });
+    }
+
+    res.set('Cache-Control', 'private, no-store');
+    res.json(job);
 });
 
 router.get('/api/stats/teams', requireLogin, async (req, res) => {

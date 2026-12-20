@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const {calculateClinchStatusesForGroup } = require('./clinchStatus');
 const { rankTeams, getStandingsCriteria } = require('./standings');
 const { isFriendlyMatch } = require('./matchType');
@@ -5,20 +6,30 @@ const { isFriendlyMatch } = require('./matchType');
 const ZONE_CACHE = new Map();
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 minut (klíč obsahuje stavy zápasů, takže při novém výsledku se přepočítá hned)
 
-function getCacheKey(teams, leagueObj, matches, season, liga) {
-    const teamIds = teams.map(t => t.id).sort().join(',');
-    const matchIds = matches
-        .filter(m => m.season === season && m.liga === liga && !m.isPlayoff && !isFriendlyMatch(m))
-        .map(m => `${m.id}:${m.result ? JSON.stringify([
-            m.result.scoreHome,
-            m.result.scoreAway,
-            m.result.decidedIn ?? null,
-            typeof m.result.ot === 'boolean' ? m.result.ot : null,
-            m.result.shootoutScoreHome ?? null,
-            m.result.shootoutScoreAway ?? null
-        ]) : 'S'}`)
-        .join(',');
-    return `${season}|${liga}|${teamIds}|${matchIds}|${leagueObj?.quarterfinal}|${leagueObj?.playin}|${leagueObj?.relegation}`;
+function getCacheKey(teams, leagueObj, matches, season, liga, scores, simulations) {
+    const cacheInputs = {
+        season,
+        liga,
+        simulations,
+        teams: teams.map(team => ({
+            id: team.id,
+            name: team.name,
+            group: team.group,
+            stats: team.stats?.[season] || {}
+        })).sort((first, second) => String(first.id).localeCompare(String(second.id))),
+        league: leagueObj || {},
+        matches: (matches || [])
+            .filter(match => match.season === season && match.liga === liga && !match.isPlayoff && !isFriendlyMatch(match))
+            .map(match => ({
+                id: match.id,
+                homeTeamId: match.homeTeamId,
+                awayTeamId: match.awayTeamId,
+                result: match.result || null
+            }))
+            .sort((first, second) => String(first.id).localeCompare(String(second.id))),
+        scores: Object.keys(scores || {}).sort().map(teamId => [teamId, scores[teamId]])
+    };
+    return crypto.createHash('sha256').update(JSON.stringify(cacheInputs)).digest('hex');
 }
 
 function getCached(key) {
@@ -218,7 +229,7 @@ function getMatchPointOutcomes() {
  */
 function calculateZoneProbabilities(teams, leagueObj, matches, season, liga, scores, options = {}) {
     const simulations = options.simulations || 2500;
-    const cacheKey = getCacheKey(teams, leagueObj, matches, season, liga);
+    const cacheKey = getCacheKey(teams, leagueObj, matches, season, liga, scores, simulations);
     const cached = getCached(cacheKey);
     if (cached) return cached;
 

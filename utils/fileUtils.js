@@ -10,7 +10,7 @@ const {
     calculateCrossGroupClinchStatuses,
     getClinchRankPresentation
 } = require('./clinchStatus');
-const { calculateZoneProbabilities } = require('./zoneProbability');
+const { requestZoneProbabilityCalculation } = require('./zoneProbabilityService');
 const { getStandingsCriteria, rankTeams } = require('./standings');
 const { calculateTeamMatchStats } = require('./teamMatchStats');
 const { getMatchPoints, getMatchDecision, getWinnerSide } = require('./matchDecision');
@@ -1517,27 +1517,30 @@ async function prepareDashboardData(req, isHistory = false, isImageExporter = fa
     try { transfersData = await getTransfersData(); } catch(e) {}
     const currentTransfers = transfersData[selectedSeason]?.[selectedLiga] || {};
 
-    // 8. Pravděpodobnosti zón (Monte Carlo simulace) - přeskočeno pro skončenou sezónu
+    // 8. Pravděpodobnosti zón (Monte Carlo simulace) - běží mimo hlavní vlákno
     const zoneProbabilities = {};
-    if (!isRegularSeasonFinished) {
+    let zoneProbabilityJobId = null;
+    if (typeof req.path === 'string' && !isRegularSeasonFinished && ((leagueObj?.quarterfinal > 0) || (leagueObj?.playin > 0))) {
         try {
+            const probabilityGroups = [];
             for (const group of sortedGroups) {
                 const teamsInGroup = teamsByGroup[group];
                 if (!teamsInGroup || teamsInGroup.length === 0) continue;
-                const probs = calculateZoneProbabilities(
-                    teamsInGroup,
+                probabilityGroups.push({
+                    group,
+                    teams: teamsInGroup,
                     leagueObj,
                     matches,
-                    selectedSeason,
-                    selectedLiga,
+                    season: selectedSeason,
+                    liga: selectedLiga,
                     scores,
-                    { simulations: 10000 }
-                );
-                zoneProbabilities[group] = {};
-                probs.forEach((prob, teamId) => {
-                    zoneProbabilities[group][teamId] = prob;
+                    simulations: 10000
                 });
             }
+
+            const probabilityJob = requestZoneProbabilityCalculation(probabilityGroups);
+            zoneProbabilityJobId = probabilityJob.jobId;
+            Object.assign(zoneProbabilities, probabilityJob.zoneProbabilities);
         } catch (e) {
             console.error('Chyba při výpočtu pravděpodobností zón:', e);
         }
@@ -1551,7 +1554,7 @@ async function prepareDashboardData(req, isHistory = false, isImageExporter = fa
         globalRealRankMap, userStats, currentUserStats,
         userTipData, currentUserMatchTips, playoffData, bracketMatches, bracketNameTeams, scores, allUsers, teams,
         activeTransferLeagues, currentTransfers, tableTips, leagues, // <-- TOTO JSME PŘIDALI NA KONEC
-        zoneProbabilities
+        zoneProbabilities, zoneProbabilityJobId
     };
 }
 
@@ -1838,7 +1841,7 @@ async function generateLeftPanel(data, isHistory = false) {
         matches, bracketMatches, bracketNameTeams, clinchMode, tableMode, isRegularSeasonFinished,
         leagueObj, sortedGroups, teamsByGroup, playoffData, scores,
         currentUserStats, userStats, teams, globalRealRankMap, leagues: seasonLeagues,
-        zoneProbabilities
+        zoneProbabilities, zoneProbabilityJobId
     } = data;
 
     const lockedTeamIds = new Set();
@@ -1866,7 +1869,7 @@ async function generateLeftPanel(data, isHistory = false) {
         </a>
     </div>
 
-    <div id="regularTable" style="display:${tableMode === 'regular' ? 'block' : 'none'};">
+    <div id="regularTable" data-zone-probability-table data-quarterfinal="${Number(leagueObj?.quarterfinal) || 0}" data-playin="${Number(leagueObj?.playin) || 0}" data-relegation="${Number(leagueObj?.relegation) || 0}" style="display:${tableMode === 'regular' ? 'block' : 'none'};">
         <div class="clinch-switch">
             <span>Logika obarvování:</span>
             <a href="?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}&mode=strict&tableMode=${tableMode}" 
@@ -1891,6 +1894,13 @@ async function generateLeftPanel(data, isHistory = false) {
             <span class="team-stats-feedback" data-team-feedback aria-live="polite"></span>
         </div>
     `;
+
+    if (zoneProbabilityJobId && tableMode === 'regular') {
+        html += `<div class="zone-prob-loading" data-zone-probability-loading role="status" aria-live="polite">
+            <span data-zone-probability-loading-text>Počítám pravděpodobnosti…</span>
+            <span class="zone-prob-loading-track" role="progressbar" aria-label="Výpočet pravděpodobností probíhá" aria-valuemin="0" aria-valuemax="100"><span aria-hidden="true"></span></span>
+        </div>`;
+    }
 
     const crossGroupTeams = [];
     const getRecentTeamForm = (team) => (matches || [])
@@ -2052,6 +2062,7 @@ async function generateLeftPanel(data, isHistory = false) {
                 : `${overallWins}-${overallLosses}`;
             const safeTeamId = escapeHtmlAttribute(team.id);
             const safeTeamName = escapeHtmlAttribute(team.name);
+            const safeGroupKey = escapeHtmlAttribute(group);
 
             const recentForm = getRecentTeamForm(team);
 
@@ -2060,6 +2071,7 @@ async function generateLeftPanel(data, isHistory = false) {
             const clinchStatus = team._clinchStatus;
             const hasPlayin = leagueObj?.playin > leagueObj?.quarterfinal;
             const hasPlayoffZones = (leagueObj?.quarterfinal > 0) || (leagueObj?.playin > 0);
+            const zoneBadgeAttributes = `data-zone-probability-badge data-zone-probability-group="${safeGroupKey}" data-zone-probability-team="${safeTeamId}" data-clinched-qf="${!!clinchStatus?.clinchedQF}" data-clinched-playin="${!!clinchStatus?.clinchedPlayin}" data-locked="${!!clinchStatus?.locked}" data-min-rank="${clinchStatus?.minRank ?? 1}" data-max-rank="${clinchStatus?.maxRank ?? teamsInGroup.length}" data-total-teams="${teamsInGroup.length}"`;
             const qfProb = zoneProb && hasPlayoffZones ? formatZoneProb(zoneProb.quarterfinal, clinchStatus?.clinchedQF, clinchStatus?.locked, isRegularSeasonFinished) : 0;
             const top12Prob = zoneProb && hasPlayin && hasPlayoffZones ? formatZoneProb(zoneProb.quarterfinal + zoneProb.playin, clinchStatus?.clinchedPlayin || clinchStatus?.clinchedQF, clinchStatus?.locked, isRegularSeasonFinished) : 0;
             let zoneProbHtml = '';
@@ -2097,7 +2109,7 @@ async function generateLeftPanel(data, isHistory = false) {
                 const pills = [];
                 if (qfProb > 0) pills.push(`<span class="zone-prob-pill zone-prob-qf" title="${escapeHtmlAttribute(probTitle)}">${qfProb}%</span>`);
                 if (hasPlayin && top12Prob > 0) pills.push(`<span class="zone-prob-pill zone-prob-top12" title="${escapeHtmlAttribute(probTitle)}">${top12Prob}%</span>`);
-                zoneProbHtml = `<span class="zone-prob-badge">${pills.join('')}</span>`;
+                zoneProbHtml = `<span class="zone-prob-badge" ${zoneBadgeAttributes}>${pills.join('')}</span>`;
 
                 const isClinched = rowClass.includes('clinched-') || rowClass.includes('locked');
                 const qfColor = isClinched ? 'rgba(255, 255, 255, 0.12)' : 'rgba(16, 185, 129, 0.25)';
@@ -2105,6 +2117,8 @@ async function generateLeftPanel(data, isHistory = false) {
                 rowStyle = hasPlayin 
                     ? `style="background: linear-gradient(to right, ${qfColor} ${qfProb}%, ${top12Color} ${qfProb}%, ${top12Color} ${top12Prob}%, transparent ${top12Prob}%);"` 
                     : `style="background: linear-gradient(to right, ${qfColor} ${qfProb}%, transparent ${qfProb}%);"`;
+            } else if (zoneProbabilityJobId && hasPlayoffZones && !isRegularSeasonFinished) {
+                zoneProbHtml = `<span class="zone-prob-badge" ${zoneBadgeAttributes} aria-label="Pravděpodobnosti se počítají"><span class="zone-prob-pill zone-prob-qf" aria-hidden="true">…</span></span>`;
             }
 
             html += `<tr class="${rowClass} zone-prob-row" data-team-stats-row data-team-id="${safeTeamId}" data-team-name="${safeTeamName}" data-original-position="${index + 1}" data-stat-position="${index + 1}" data-stat-points="${myPoints}" data-stat-gf="${teamStats.gf}" data-stat-goal-diff="${goalDiff}" data-stat-matches-played="${played}" data-stat-wins="${overallWins ?? ''}" data-stat-win-rate="${winRate ?? ''}" ${rowStyle}>
@@ -2342,6 +2356,10 @@ async function generateLeftPanel(data, isHistory = false) {
         </div> </section>
         <script src="/js/team-stats.js" defer></script>
     `;
+
+    if (zoneProbabilityJobId) {
+        html += `<script src="/js/zone-probabilities.js" data-job-id="${escapeHtmlAttribute(zoneProbabilityJobId)}" defer></script>`;
+    }
 
     return html;
 }
