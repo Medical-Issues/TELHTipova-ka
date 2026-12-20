@@ -5,7 +5,7 @@ const { getVapidSubject } = require('../utils/vapidSubject');
 test('local HTTP origin falls back to a valid mailto VAPID subject', () => {
     assert.equal(
         getVapidSubject({ SERVER_ORIGIN: 'http://localhost:3000' }),
-        'mailto:veselsky.honza@gmail.com'
+        'mailto:admin@example.com'
     );
 });
 

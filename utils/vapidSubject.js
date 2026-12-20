@@ -1,4 +1,4 @@
-const DEFAULT_VAPID_SUBJECT = 'mailto:veselsky.honza@gmail.com';
+const DEFAULT_VAPID_SUBJECT = 'mailto:admin@example.com';
 
 function getVapidSubject(env = process.env) {
     const subject = (env.VAPID_SUBJECT || env.SERVER_ORIGIN || '').trim();
