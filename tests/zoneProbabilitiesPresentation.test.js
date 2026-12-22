@@ -21,7 +21,7 @@ test('standings template separates the regular table and the probability overvie
     );
     assert.match(standingsTemplate, /data-standings-view-panel="table"[\s\S]*?data-standings-view-panel="probabilities"/);
     assert.match(standingsTemplate, /data-zone-probability-view-row data-zone-probability-group=/);
-    assert.doesNotMatch(standingsTemplate, /\$\{zoneProbHtml\}/);
+    assert.doesNotMatch(standingsTemplate, /\$\{zoneProbHtml}/);
     assert.doesNotMatch(standingsTemplate, /zone-prob-pill|zone-probability-badge/);
 });
 
@@ -85,17 +85,14 @@ test('probability view renders a discrete colored segment and exact value for ea
         document: {
             currentScript: { dataset: { jobId: 'test-job' } },
             querySelector: () => table,
-            createElement: tagName => {
-                const element = {
-                    tagName,
-                    style: {},
-                    attributes: {},
-                    setAttribute(name, value) {
-                        this.attributes[name] = value;
-                    }
-                };
-                return element;
-            }
+            createElement: tagName => ({
+                tagName,
+                style: {},
+                attributes: {},
+                setAttribute(name, value) {
+                    this.attributes[name] = value;
+                }
+            })
         },
         fetch: async () => ({
             ok: true,
