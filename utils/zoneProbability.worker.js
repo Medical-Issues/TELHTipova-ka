@@ -12,7 +12,7 @@ parentPort.on('message', ({ jobId, groups }) => {
                 group.season,
                 group.liga,
                 group.scores,
-                { simulations: group.simulations }
+                { simulations: group.simulations, clinchMode: group.clinchMode }
             );
             zoneProbabilities[group.group] = Object.fromEntries(probabilities);
         }

@@ -6,16 +6,18 @@ const { isFriendlyMatch } = require('./matchType');
 const ZONE_CACHE = new Map();
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 minut (klíč obsahuje stavy zápasů, takže při novém výsledku se přepočítá hned)
 
-function getCacheKey(teams, leagueObj, matches, season, liga, scores, simulations) {
+function getCacheKey(teams, leagueObj, matches, season, liga, scores, simulations, clinchMode) {
     const cacheInputs = {
         season,
         liga,
         simulations,
+        clinchMode,
         teams: teams.map(team => ({
             id: team.id,
             name: team.name,
             group: team.group,
-            stats: team.stats?.[season] || {}
+            stats: team.stats?.[season] || {},
+            clinchStatus: team._clinchStatus || null
         })).sort((first, second) => String(first.id).localeCompare(String(second.id))),
         league: leagueObj || {},
         matches: (matches || [])
@@ -229,7 +231,8 @@ function getMatchPointOutcomes() {
  */
 function calculateZoneProbabilities(teams, leagueObj, matches, season, liga, scores, options = {}) {
     const simulations = options.simulations || 2500;
-    const cacheKey = getCacheKey(teams, leagueObj, matches, season, liga, scores, simulations);
+    const clinchMode = options.clinchMode === 'cascade' ? 'cascade' : 'strict';
+    const cacheKey = getCacheKey(teams, leagueObj, matches, season, liga, scores, simulations, clinchMode);
     const cached = getCached(cacheKey);
     if (cached) return cached;
 
@@ -240,6 +243,10 @@ function calculateZoneProbabilities(teams, leagueObj, matches, season, liga, sco
     };
 
     const teamIds = teams.map(t => Number(t.id));
+    const zoneSlots = { quarterfinal: 0, playin: 0, neutral: 0, relegation: 0 };
+    for (let rank = 1; rank <= teamIds.length; rank++) {
+        zoneSlots[getZoneForRank(rank, teamIds.length, zoneConfig)]++;
+    }
     new Set(teamIds);
     // Vygeneruj chybějící zápasy virtuálně
     const allMatches = generateMissingMatches(teams, matches, season, liga, leagueObj);
@@ -265,7 +272,8 @@ function calculateZoneProbabilities(teams, leagueObj, matches, season, liga, sco
                 quarterfinal: zone === 'quarterfinal' ? 100 : 0,
                 playin: zone === 'playin' ? 100 : 0,
                 neutral: zone === 'neutral' ? 100 : 0,
-                relegation: zone === 'relegation' ? 100 : 0
+                relegation: zone === 'relegation' ? 100 : 0,
+                zoneSlots
             });
         });
         setCache(cacheKey, result);
@@ -424,7 +432,7 @@ function calculateZoneProbabilities(teams, leagueObj, matches, season, liga, sco
         } else {
             // Spočítej nově a ulož zpět na týmy (aby se nepočítalo dvakrát)
             const clinchTeams = calculateClinchStatusesForGroup(
-                teams, leagueObj, season, 'strict', scores, matches, liga
+                teams, leagueObj, season, clinchMode, scores, matches, liga
             );
             clinchTeams.forEach(t => {
                 if (t._clinchStatus) {
@@ -466,7 +474,12 @@ function calculateZoneProbabilities(teams, leagueObj, matches, season, liga, sco
             }
             // 4. Jistota 13. místa (konec sezóny bez baráže i play-off)
             else if (status.clinchedNeutral) {
-                qf = 0; pi = 0; neu = 100; rel = 0;
+                if (clinchMode === 'cascade') {
+                    neu = Math.round((neu + rel) * 100) / 100;
+                    rel = 0;
+                } else {
+                    qf = 0; pi = 0; neu = 100; rel = 0;
+                }
             }
             // 5. Zatím bez matematické jistoty -> zastropuj 100 % na 99.99 % a 0 % na 0.01 %
             else {
@@ -498,15 +511,73 @@ function calculateZoneProbabilities(teams, leagueObj, matches, season, liga, sco
                     // Zajisti, že součet je 100 %
                     const remaining = Math.round((100 - qf - pi - neu - rel) * 100) / 100;
                     if (remaining !== 0) {
-                        // Přidej/odečti zbývající procenta do největší zóny
-                        if (neu >= rel && neu + remaining >= 0) neu = Math.round((neu + remaining) * 100) / 100;
-                        else if (rel + remaining >= 0) rel = Math.round((rel + remaining) * 100) / 100;
+                        const correctionTarget = [
+                            { key: 'quarterfinal', slots: zoneSlots.quarterfinal, value: qf },
+                            { key: 'playin', slots: zoneSlots.playin, value: pi },
+                            { key: 'neutral', slots: zoneSlots.neutral, value: neu },
+                            { key: 'relegation', slots: zoneSlots.relegation, value: rel }
+                        ].filter(zone => zone.slots > 0).sort((first, second) => second.value - first.value)[0];
+                        if (correctionTarget && correctionTarget.value + remaining >= 0) {
+                            const correctedValue = Math.round((correctionTarget.value + remaining) * 100) / 100;
+                            if (correctionTarget.key === 'quarterfinal') qf = correctedValue;
+                            else if (correctionTarget.key === 'playin') pi = correctedValue;
+                            else if (correctionTarget.key === 'neutral') neu = correctedValue;
+                            else rel = correctedValue;
+                        }
                     }
                 }
             }
         }
 
-        result.set(id, { quarterfinal: qf, playin: pi, neutral: neu, relegation: rel });
+        const rankBounds = status && {
+            minRank: Number(status.minRank),
+            maxRank: Number(status.maxRank)
+        };
+        const hasReliableRankBounds = status?.scenarioAnalysis?.status === 'complete' &&
+            Number.isInteger(rankBounds.minRank) && Number.isInteger(rankBounds.maxRank) &&
+            rankBounds.minRank >= 1 && rankBounds.maxRank >= rankBounds.minRank && rankBounds.maxRank <= teamIds.length;
+        const overlaps = (firstRank, lastRank) => firstRank <= lastRank && (!hasReliableRankBounds ||
+            (rankBounds.minRank <= lastRank && rankBounds.maxRank >= firstRank));
+        const advancingSpots = Math.max(zoneConfig.quarterfinal, zoneConfig.playin);
+        const safeZoneRank = teamIds.length - zoneConfig.relegation;
+        const possibleZones = {
+            quarterfinal: zoneConfig.quarterfinal > 0 && overlaps(1, zoneConfig.quarterfinal),
+            playin: zoneConfig.playin > zoneConfig.quarterfinal && overlaps(zoneConfig.quarterfinal + 1, zoneConfig.playin),
+            neutral: overlaps(advancingSpots + 1, safeZoneRank),
+            relegation: zoneConfig.relegation > 0 && overlaps(safeZoneRank + 1, teamIds.length)
+        };
+        if (status?.clinchedQF) {
+            possibleZones.quarterfinal = true;
+            possibleZones.playin = false;
+            possibleZones.neutral = false;
+            possibleZones.relegation = false;
+        } else if (status?.clinchedPlayin) {
+            possibleZones.neutral = false;
+            possibleZones.relegation = false;
+        } else if (status?.clinchedRelegation) {
+            possibleZones.quarterfinal = false;
+            possibleZones.playin = false;
+            possibleZones.neutral = false;
+            possibleZones.relegation = true;
+        } else if (status?.clinchedNeutral) {
+            possibleZones.relegation = false;
+            if (clinchMode !== 'cascade') {
+                possibleZones.quarterfinal = false;
+                possibleZones.playin = false;
+                possibleZones.neutral = true;
+            }
+        }
+        const sampledZones = Object.fromEntries(Object.entries(counts).map(([zone, count]) => [zone, count > 0]));
+
+        result.set(id, {
+            quarterfinal: qf,
+            playin: pi,
+            neutral: neu,
+            relegation: rel,
+            zoneSlots,
+            sampledZones,
+            possibleZones
+        });
     });
 
     setCache(cacheKey, result);

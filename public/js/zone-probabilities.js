@@ -2,28 +2,41 @@
     const script = document.currentScript;
     const jobId = script?.dataset.jobId;
     const table = document.querySelector('[data-zone-probability-table]');
-    if (!jobId || !table) return;
+    if (!table) return;
 
-    const formatProbability = (value, clinched) => {
-        if (clinched) return 100;
-        if (value >= 99.99) return 99.99;
-        if (value <= 0.01) return 0.01;
-        if (value > 99 || value < 1) return Math.round(value * 100) / 100;
-        return Math.round(value);
+    const toggles = table.querySelectorAll('[data-standings-view-toggle]');
+    const panels = table.querySelectorAll('[data-standings-view-panel]');
+    const setActiveView = view => {
+        toggles.forEach(toggle => {
+            const isActive = toggle.dataset.standingsViewToggle === view;
+            toggle.classList.toggle('active', isActive);
+            toggle.setAttribute('aria-pressed', String(isActive));
+        });
+        panels.forEach(panel => {
+            panel.hidden = panel.dataset.standingsViewPanel !== view;
+        });
     };
+    toggles.forEach(toggle => {
+        toggle.addEventListener('click', () => setActiveView(toggle.dataset.standingsViewToggle));
+    });
 
-    const createPill = (className, value, title) => {
-        const pill = document.createElement('span');
-        pill.className = className;
-        pill.textContent = `${value}%`;
-        pill.title = title;
-        return pill;
+    const formatProbability = (value, isUnobservedPossible = false) => {
+        if (isUnobservedPossible) return '>0,00%';
+        const numericValue = Number(value);
+        const roundedValue = Math.round(Math.max(0, Math.min(100, Number.isFinite(numericValue) ? numericValue : 0)) * 100) / 100;
+        return `${new Intl.NumberFormat('cs-CZ', { maximumFractionDigits: 2 }).format(roundedValue)}%`;
     };
+    const isUnobservedPossible = (probability, key) =>
+        probability.sampledZones?.[key] === false &&
+        probability.possibleZones?.[key] === true &&
+        Number(probability[key]) < 100;
 
     const markUnavailable = () => {
-        table.querySelectorAll('[data-zone-probability-badge]').forEach(badge => {
-            badge.textContent = '—';
-            badge.title = 'Pravděpodobnost se nepodařilo načíst.';
+        table.querySelectorAll('[data-zone-probability-view-row]').forEach(row => {
+            const bar = row.querySelector('[data-zone-probability-bar]');
+            if (bar) bar.setAttribute('aria-label', 'Pravděpodobnosti se nepodařilo načíst.');
+            const values = row.querySelector('[data-zone-probability-values]');
+            if (values) values.textContent = 'Pravděpodobnosti se nepodařilo načíst.';
         });
         table.querySelectorAll('[data-zone-probability-loading]').forEach(indicator => {
             const label = indicator.querySelector('[data-zone-probability-loading-text]');
@@ -38,55 +51,62 @@
         const playinLimit = Number(table.dataset.playin) || 0;
         const relegationLimit = Number(table.dataset.relegation) || 0;
         const hasPlayin = playinLimit > quarterfinalLimit;
-        const qfName = `Top ${quarterfinalLimit || 4}`;
-        const playinName = `Top ${playinLimit || 12}`;
 
-        table.querySelectorAll('[data-zone-probability-badge]').forEach(badge => {
-            const probability = groups?.[badge.dataset.zoneProbabilityGroup]?.[badge.dataset.zoneProbabilityTeam];
-            if (!probability) return;
+        table.querySelectorAll('[data-zone-probability-view-row]').forEach(row => {
+            const probability = groups?.[row.dataset.zoneProbabilityGroup]?.[row.dataset.zoneProbabilityTeam];
+            const bar = row.querySelector('[data-zone-probability-bar]');
+            const values = row.querySelector('[data-zone-probability-values]');
+            if (!probability || !bar || !values) return;
 
-            const clinchedQf = badge.dataset.clinchedQf === 'true';
-            const clinchedPlayin = badge.dataset.clinchedPlayin === 'true';
-            const locked = badge.dataset.locked === 'true';
-            const qfValue = formatProbability(Number(probability.quarterfinal) || 0, clinchedQf || locked);
-            const topValue = hasPlayin
-                ? formatProbability((Number(probability.quarterfinal) || 0) + (Number(probability.playin) || 0), clinchedPlayin || clinchedQf || locked)
-                : 0;
-
-            if (qfValue <= 0 && topValue <= 0) {
-                badge.remove();
-                return;
+            const zoneSlots = probability.zoneSlots;
+            const hasZone = (key, fallback) => zoneSlots && Number.isFinite(Number(zoneSlots[key]))
+                ? Number(zoneSlots[key]) > 0
+                : fallback;
+            const categories = [];
+            if (hasZone('quarterfinal', quarterfinalLimit > 0)) {
+                categories.push({ key: 'quarterfinal', label: `Top ${quarterfinalLimit}` });
+            }
+            if (hasZone('playin', hasPlayin)) {
+                categories.push({ key: 'playin', label: `Předkolo · Top ${playinLimit}` });
+            }
+            if (hasZone('neutral', true)) categories.push({ key: 'neutral', label: 'Mimo play-off' });
+            if (hasZone('relegation', relegationLimit > 0)) {
+                categories.push({ key: 'relegation', label: 'Baráž / sestup' });
             }
 
-            const totalTeams = Number(badge.dataset.totalTeams) || 0;
-            const minRank = Number(badge.dataset.minRank) || 1;
-            const maxRank = Number(badge.dataset.maxRank) || totalTeams;
-            const safeRank = totalTeams - relegationLimit;
-            const formatTooltip = (value, impossible) => impossible ? '0%' : (value <= 0 ? '< 0.01%' : `${value}%`);
-            const qfTooltip = formatTooltip(qfValue, quarterfinalLimit <= 0 || minRank > quarterfinalLimit);
-            const topTooltip = formatTooltip(topValue, playinLimit <= 0 || minRank > playinLimit);
-            const neutralTooltip = formatTooltip(probability.neutral, maxRank <= playinLimit || minRank > safeRank);
-            const relegationTooltip = formatTooltip(probability.relegation, relegationLimit <= 0 || maxRank <= safeRank);
-            const title = hasPlayin
-                ? `${qfName}: ${qfTooltip} | ${playinName}: ${topTooltip} | Mimo PO: ${neutralTooltip} | Sestup/Baráž: ${relegationTooltip}\n\nMonte Carlo simulace (10 000 dohrání zbytku sezóny).`
-                : `${qfName}: ${qfTooltip} | Mimo PO: ${neutralTooltip} | Sestup/Baráž: ${relegationTooltip}\n\nMonte Carlo simulace (10 000 dohrání zbytku sezóny).`;
-            const pills = [];
-            if (qfValue > 0) pills.push(createPill('zone-prob-pill zone-prob-qf', qfValue, title));
-            if (hasPlayin && topValue > 0) pills.push(createPill('zone-prob-pill zone-prob-top12', topValue, title));
-            badge.replaceChildren(...pills);
+            const segments = [];
+            const valueLabels = [];
+            categories.forEach(category => {
+                const numericValue = Number(probability[category.key]) || 0;
+                const formattedValue = formatProbability(numericValue, isUnobservedPossible(probability, category.key));
+                const segment = document.createElement('span');
+                segment.className = `zone-probability-segment zone-probability-segment--${category.key}`;
+                segment.style.width = `${Math.max(0, Math.min(100, numericValue))}%`;
+                segment.title = `${category.label} ${formattedValue}`;
+                segment.setAttribute('aria-hidden', 'true');
+                segments.push(segment);
 
-            const row = badge.closest('tr');
-            const isClinched = row?.className.includes('clinched-') || row?.classList.contains('locked');
-            const qfColor = isClinched ? 'rgba(255, 255, 255, 0.12)' : 'rgba(16, 185, 129, 0.25)';
-            const topColor = isClinched ? 'rgba(255, 255, 255, 0.08)' : 'rgba(245, 158, 11, 0.15)';
-            if (row) {
-                row.style.background = hasPlayin
-                    ? `linear-gradient(to right, ${qfColor} ${qfValue}%, ${topColor} ${qfValue}%, ${topColor} ${topValue}%, transparent ${topValue}%)`
-                    : `linear-gradient(to right, ${qfColor} ${qfValue}%, transparent ${qfValue}%)`;
-            }
+                const valueLabel = document.createElement('span');
+                valueLabel.className = `zone-probability-value zone-probability-value--${category.key}`;
+                valueLabel.textContent = formattedValue;
+                valueLabel.title = category.label;
+                valueLabel.setAttribute('aria-label', `${category.label}: ${formattedValue}`);
+                valueLabels.push(valueLabel);
+            });
+
+            bar.replaceChildren(...segments);
+            bar.setAttribute('aria-label', categories.map(category =>
+                `${category.label}: ${formatProbability(probability[category.key], isUnobservedPossible(probability, category.key))}`
+            ).join(', '));
+            values.replaceChildren(...valueLabels);
         });
         table.querySelectorAll('[data-zone-probability-loading]').forEach(indicator => indicator.remove());
     };
+
+    if (!jobId) {
+        markUnavailable();
+        return;
+    }
 
     let attempts = 0;
     const poll = async () => {

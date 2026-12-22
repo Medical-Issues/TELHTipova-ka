@@ -1533,6 +1533,7 @@ async function prepareDashboardData(req, isHistory = false, isImageExporter = fa
                     matches,
                     season: selectedSeason,
                     liga: selectedLiga,
+                    clinchMode,
                     scores,
                     simulations: 10000
                 });
@@ -1817,31 +1818,13 @@ async function generateStatsHtml(username, currentUserStats, userStats) {
     return html;
 }
 
-function formatZoneProb(prob, isClinched, isLocked, isSeasonFinished = false) {
-    // Pokud je clinched - 100% (jen když sezóna není skončená)
-    if (!isSeasonFinished && (isClinched || isLocked)) return 100;
-    
-    // Pro skončenou sezónu - vrať reálná procenta bez capů
-    if (isSeasonFinished) {
-        return Math.round(prob);
-    }
-    
-    // Reálná procenta s 2 desetinnými místy pro krajní hodnoty
-    if (prob >= 99.99) return 99.99;
-    if (prob <= 0.01) return 0.01;
-    if (prob > 99 || prob < 1) return Math.round(prob * 100) / 100;
-    
-    // Normální rozsah - celé číslo
-    return Math.round(prob);
-}
-
 async function generateLeftPanel(data, isHistory = false) {
     const {
         username, selectedSeason, selectedLiga, teamsInSelectedLiga,
         matches, bracketMatches, bracketNameTeams, clinchMode, tableMode, isRegularSeasonFinished,
         leagueObj, sortedGroups, teamsByGroup, playoffData, scores,
         currentUserStats, userStats, teams, globalRealRankMap, leagues: seasonLeagues,
-        zoneProbabilities, zoneProbabilityJobId
+        zoneProbabilityJobId
     } = data;
 
     const lockedTeamIds = new Set();
@@ -1853,12 +1836,15 @@ async function generateLeftPanel(data, isHistory = false) {
         '"': '&quot;',
         "'": '&#39;'
     })[character]);
+    const showZoneProbabilityView = tableMode === 'regular' && !isRegularSeasonFinished &&
+        (Number(leagueObj?.quarterfinal) > 0 || Number(leagueObj?.playin) > 0);
+    let probabilityGroupsHtml = '';
 
     let html = `
     <section class="stats-container">
     <div class="left-panel">
     
-    <div style="display: flex; flex-direction: row; justify-content: center; margin: 12px 0 18px; text-align: center; gap: 8px;">
+    <div class="standings-mode-switch segmented-tabs" role="group" aria-label="Část sezóny">
         <a href="?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}&mode=${clinchMode}&tableMode=regular" 
            class="segmented-btn ${tableMode === 'regular' ? 'active' : ''}">
            Základní část
@@ -1870,16 +1856,24 @@ async function generateLeftPanel(data, isHistory = false) {
     </div>
 
     <div id="regularTable" data-zone-probability-table data-quarterfinal="${Number(leagueObj?.quarterfinal) || 0}" data-playin="${Number(leagueObj?.playin) || 0}" data-relegation="${Number(leagueObj?.relegation) || 0}" style="display:${tableMode === 'regular' ? 'block' : 'none'};">
+        ${showZoneProbabilityView ? `
+        <div class="standings-view-switch segmented-tabs" role="group" aria-label="Pohled na základní tabulku">
+            <button type="button" class="segmented-btn active" data-standings-view-toggle="table" aria-pressed="true">Tabulka</button>
+            <button type="button" class="segmented-btn" data-standings-view-toggle="probabilities" aria-pressed="false">Pravděpodobnosti</button>
+        </div>` : ''}
+        <div data-standings-view-panel="table">
         <div class="clinch-switch">
             <span>Logika obarvování:</span>
-            <a href="?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}&mode=strict&tableMode=${tableMode}" 
-               class="mini-pill ${clinchMode === 'strict' ? 'active' : ''}">
-               Striktní (Jistá meta)
-            </a>
-            <a href="?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}&mode=cascade&tableMode=${tableMode}" 
-               class="mini-pill ${clinchMode === 'cascade' ? 'active' : ''}">
-               Kaskádová (Minimální meta)
-            </a>
+            <div class="clinch-mode-tabs segmented-tabs" role="group" aria-label="Logika obarvování">
+                <a href="?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}&mode=strict&tableMode=${tableMode}"
+                   class="segmented-btn ${clinchMode === 'strict' ? 'active' : ''}">
+                   Striktní (Jistá meta)
+                </a>
+                <a href="?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}&mode=cascade&tableMode=${tableMode}"
+                   class="segmented-btn ${clinchMode === 'cascade' ? 'active' : ''}">
+                   Kaskádová (Minimální meta)
+                </a>
+            </div>
         </div>
         <div class="team-stats-controls" data-team-stats-controls data-season="${escapeHtmlAttribute(selectedSeason)}" data-league="${escapeHtmlAttribute(selectedLiga)}">
             <div class="team-stats-scope" role="group" aria-label="Rozsah týmových statistik">
@@ -1894,13 +1888,6 @@ async function generateLeftPanel(data, isHistory = false) {
             <span class="team-stats-feedback" data-team-feedback aria-live="polite"></span>
         </div>
     `;
-
-    if (zoneProbabilityJobId && tableMode === 'regular') {
-        html += `<div class="zone-prob-loading" data-zone-probability-loading role="status" aria-live="polite">
-            <span data-zone-probability-loading-text>Počítám pravděpodobnosti…</span>
-            <span class="zone-prob-loading-track" role="progressbar" aria-label="Výpočet pravděpodobností probíhá" aria-valuemin="0" aria-valuemax="100"><span aria-hidden="true"></span></span>
-        </div>`;
-    }
 
     const crossGroupTeams = [];
     const getRecentTeamForm = (team) => (matches || [])
@@ -1973,6 +1960,13 @@ async function generateLeftPanel(data, isHistory = false) {
     // ==========================================
     for (const group of sortedGroups) {
         const teamsInGroup = teamsByGroup[group];
+        const safeGroupKey = escapeHtmlAttribute(group);
+
+        if (showZoneProbabilityView) {
+            probabilityGroupsHtml += `<section class="zone-probability-group">
+                ${leagueObj?.isMultigroup ? `<h3>Skupina ${escapeHtmlAttribute(group)}</h3>` : ''}
+                <div class="zone-probability-list">`;
+        }
 
         await evaluateRegularSeasonTable(selectedSeason, selectedLiga, group, true);
 
@@ -1997,7 +1991,7 @@ async function generateLeftPanel(data, isHistory = false) {
         <tr><th scope="col" id="points-table-header" colspan="8"><h2>Týmy - ${selectedLiga} ${selectedSeason} Základní část ${leagueObj?.isMultigroup ? `(Skupina ${group})` : ''}</h2></th></tr>
         <tr id="points-table-second-header">
             <th class="position"><button type="button" data-team-sort="position" aria-label="Řadit podle pořadí">Místo<span class="team-sort-indicator" aria-hidden="true"></span></button></th>
-            <th style="text-align: left; padding-left: 25px">Tým ${!isRegularSeasonFinished && ((leagueObj?.quarterfinal > 0) || (leagueObj?.playin > 0)) ? '<span class="prob-info-icon" title="Procenta = šance na postup (Monte Carlo simulace 10 000 iterací)">ℹ️</span>' : ''}</th>
+            <th style="text-align: left; padding-left: 25px">Tým</th>
             <th class="points"><button type="button" data-team-sort="points" aria-label="Řadit podle bodů">Body<span class="team-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button type="button" data-team-sort="gf" aria-label="Řadit podle vstřelených gólů">Skóre<span class="team-sort-indicator" aria-hidden="true"></span></button></th>
             <th><button type="button" data-team-sort="goalDiff" aria-label="Řadit podle rozdílu skóre">Rozdíl<span class="team-sort-indicator" aria-hidden="true"></span></button></th>
@@ -2062,66 +2056,25 @@ async function generateLeftPanel(data, isHistory = false) {
                 : `${overallWins}-${overallLosses}`;
             const safeTeamId = escapeHtmlAttribute(team.id);
             const safeTeamName = escapeHtmlAttribute(team.name);
-            const safeGroupKey = escapeHtmlAttribute(group);
 
             const recentForm = getRecentTeamForm(team);
 
-            // Pravděpodobnosti zón - zobrazujeme Top X a Top Y s ohledem na clinch
-            const zoneProb = zoneProbabilities?.[group]?.[Number(team.id)];
-            const clinchStatus = team._clinchStatus;
-            const hasPlayin = leagueObj?.playin > leagueObj?.quarterfinal;
-            const hasPlayoffZones = (leagueObj?.quarterfinal > 0) || (leagueObj?.playin > 0);
-            const zoneBadgeAttributes = `data-zone-probability-badge data-zone-probability-group="${safeGroupKey}" data-zone-probability-team="${safeTeamId}" data-clinched-qf="${!!clinchStatus?.clinchedQF}" data-clinched-playin="${!!clinchStatus?.clinchedPlayin}" data-locked="${!!clinchStatus?.locked}" data-min-rank="${clinchStatus?.minRank ?? 1}" data-max-rank="${clinchStatus?.maxRank ?? teamsInGroup.length}" data-total-teams="${teamsInGroup.length}"`;
-            const qfProb = zoneProb && hasPlayoffZones ? formatZoneProb(zoneProb.quarterfinal, clinchStatus?.clinchedQF, clinchStatus?.locked, isRegularSeasonFinished) : 0;
-            const top12Prob = zoneProb && hasPlayin && hasPlayoffZones ? formatZoneProb(zoneProb.quarterfinal + zoneProb.playin, clinchStatus?.clinchedPlayin || clinchStatus?.clinchedQF, clinchStatus?.locked, isRegularSeasonFinished) : 0;
-            let zoneProbHtml = '';
-            let rowStyle = '';
-            if (zoneProb && hasPlayoffZones && !isRegularSeasonFinished && (qfProb > 0 || top12Prob > 0)) {
-                const qfName = `Top ${leagueObj?.quarterfinal || 4}`;
-                const piName = `Top ${leagueObj?.playin || 12}`;
-                
-                // Bezpečný součet bez float chyb (např. 98.23000000000002)
-                const rawTop12 = Math.min(100, Math.round((zoneProb.quarterfinal + zoneProb.playin) * 100) / 100);
-                // Pokud už má jisté Top 12 (clinchedPlayin nebo clinchedQF), ukaž 100 %
-                const displayTop12 = (clinchStatus?.clinchedPlayin || clinchStatus?.clinchedQF) ? 100 : rawTop12;
-                const displayQf = clinchStatus?.clinchedQF ? 100 : zoneProb.quarterfinal;
-
-                // Výpočet pro < 0.01% u matematicky nemožných zón
-                const totalTeams = teamsInGroup.length;
-                const qfLimit = leagueObj?.quarterfinal || 0;
-                const piLimit = leagueObj?.playin || 0;
-                const relLimit = leagueObj?.relegation || 0;
-                const safeRank = totalTeams - relLimit;
-                const minR = clinchStatus?.minRank ?? 1;
-                const maxR = clinchStatus?.maxRank ?? totalTeams;
-
-                const fmtTooltip = (val, impossible) => impossible ? '0%' : (val <= 0 ? '< 0.01%' : `${val}%`);
-
-                const qfStr = fmtTooltip(displayQf, qfLimit <= 0 || minR > qfLimit);
-                const top12Str = fmtTooltip(displayTop12, piLimit <= 0 || minR > piLimit);
-                const neuStr = fmtTooltip(zoneProb.neutral, maxR <= piLimit || minR > safeRank);
-                const relStr = fmtTooltip(zoneProb.relegation, relLimit <= 0 || maxR <= safeRank);
-
-                const probTitle = hasPlayin 
-                    ? `${qfName}: ${qfStr} | ${piName}: ${top12Str} | Mimo PO: ${neuStr} | Sestup/Baráž: ${relStr}\n\nMonte Carlo simulace (10 000 dohrání zbytku sezóny).` 
-                    : `${qfName}: ${qfStr} | Mimo PO: ${neuStr} | Sestup/Baráž: ${relStr}\n\nMonte Carlo simulace (10 000 dohrání zbytku sezóny).`;
-
-                const pills = [];
-                if (qfProb > 0) pills.push(`<span class="zone-prob-pill zone-prob-qf" title="${escapeHtmlAttribute(probTitle)}">${qfProb}%</span>`);
-                if (hasPlayin && top12Prob > 0) pills.push(`<span class="zone-prob-pill zone-prob-top12" title="${escapeHtmlAttribute(probTitle)}">${top12Prob}%</span>`);
-                zoneProbHtml = `<span class="zone-prob-badge" ${zoneBadgeAttributes}>${pills.join('')}</span>`;
-
-                const isClinched = rowClass.includes('clinched-') || rowClass.includes('locked');
-                const qfColor = isClinched ? 'rgba(255, 255, 255, 0.12)' : 'rgba(16, 185, 129, 0.25)';
-                const top12Color = isClinched ? 'rgba(255, 255, 255, 0.08)' : 'rgba(245, 158, 11, 0.15)';
-                rowStyle = hasPlayin 
-                    ? `style="background: linear-gradient(to right, ${qfColor} ${qfProb}%, ${top12Color} ${qfProb}%, ${top12Color} ${top12Prob}%, transparent ${top12Prob}%);"` 
-                    : `style="background: linear-gradient(to right, ${qfColor} ${qfProb}%, transparent ${qfProb}%);"`;
-            } else if (zoneProbabilityJobId && hasPlayoffZones && !isRegularSeasonFinished) {
-                zoneProbHtml = `<span class="zone-prob-badge" ${zoneBadgeAttributes} aria-label="Pravděpodobnosti se počítají"><span class="zone-prob-pill zone-prob-qf" aria-hidden="true">…</span></span>`;
+            if (showZoneProbabilityView) {
+                const logoUrl = team.logo ? `/logoteamu/${encodeURIComponent(team.logo)}` : '';
+                probabilityGroupsHtml += `<article class="zone-probability-team" data-zone-probability-view-row data-zone-probability-group="${safeGroupKey}" data-zone-probability-team="${safeTeamId}">
+                    <div class="zone-probability-team-heading">
+                        <span class="zone-probability-rank">${index + 1}.</span>
+                        ${logoUrl ? `<img src="${escapeHtmlAttribute(logoUrl)}" alt="" class="team-logo-small">` : ''}
+                        <span class="zone-probability-team-name">${safeTeamName}</span>
+                    </div>
+                    <div class="zone-probability-team-chances">
+                        <div class="zone-probability-bar" data-zone-probability-bar role="img" aria-label="Pravděpodobnosti se počítají"></div>
+                        <div class="zone-probability-values" data-zone-probability-values aria-live="polite">Čeká na výpočet…</div>
+                    </div>
+                </article>`;
             }
 
-            html += `<tr class="${rowClass} zone-prob-row" data-team-stats-row data-team-id="${safeTeamId}" data-team-name="${safeTeamName}" data-original-position="${index + 1}" data-stat-position="${index + 1}" data-stat-points="${myPoints}" data-stat-gf="${teamStats.gf}" data-stat-goal-diff="${goalDiff}" data-stat-matches-played="${played}" data-stat-wins="${overallWins ?? ''}" data-stat-win-rate="${winRate ?? ''}" ${rowStyle}>
+            html += `<tr class="${rowClass}" data-team-stats-row data-team-id="${safeTeamId}" data-team-name="${safeTeamName}" data-original-position="${index + 1}" data-stat-position="${index + 1}" data-stat-points="${myPoints}" data-stat-gf="${teamStats.gf}" data-stat-goal-diff="${goalDiff}" data-stat-matches-played="${played}" data-stat-wins="${overallWins ?? ''}" data-stat-win-rate="${winRate ?? ''}">
                 <td class="rank-cell ${rankClass}">
                     <span class="rank-badge" data-team-stat-cell="position">${index + 1}.</span>
                     ${rankPresentation.finalRank ? `<span class="rank-final-badge" data-tooltip="${escapeHtmlAttribute(rankPresentation.label)}" aria-label="${escapeHtmlAttribute(rankPresentation.label)}" tabindex="0">🔒 ${rankPresentation.finalRank < index + 1 ? '↑' : '↓'} ${rankPresentation.finalRank}.</span>` : ''}
@@ -2130,15 +2083,15 @@ async function generateLeftPanel(data, isHistory = false) {
                     <div class="team-cell">
                         ${teamLogoUrl ? `<img src="${teamLogoUrl}" alt="" class="team-logo-small">` : ''}
                         <div class="team-cell-content">
-                            <div class="team-cell-main"><button type="button" class="team-name team-stats-open" data-team-id="${safeTeamId}" aria-label="Zobrazit statistiky týmu ${safeTeamName}">${safeTeamName}</button>${zoneProbHtml}</div>
-                            ${recentForm.length ? `
+                            <div class="team-cell-main"><button type="button" class="team-name team-stats-open" data-team-id="${safeTeamId}" aria-label="Zobrazit statistiky týmu ${safeTeamName}">${safeTeamName}</button></div>
+                            ${recentForm.length ? `<div class="team-cell-secondary">
                                 <div class="team-recent-form" aria-label="Forma: posledních ${recentForm.length} zápasů">
                                     <div class="team-recent-form-results">
                                         <span class="team-recent-form-label">FORMA</span>
                                         ${recentForm.map(result => `<span class="team-form-result ${result.outcome}" data-tooltip="${escapeHtmlAttribute(result.title)}" tabindex="0">${result.label}</span>`).join('')}
                                     </div>
                                 </div>
-                            ` : ''}
+                            </div>` : ''}
                         </div>
                     </div>
                 </td>
@@ -2151,14 +2104,7 @@ async function generateLeftPanel(data, isHistory = false) {
             </tr>`;
         });
         html += `</tbody></table><br>`;
-        if (!isRegularSeasonFinished && ((leagueObj?.quarterfinal > 0) || (leagueObj?.playin > 0))) {
-            const qfLabel = `Top ${leagueObj.quarterfinal}`;
-            const piLabel = leagueObj.playin > leagueObj.quarterfinal ? ` / Top ${leagueObj.playin}` : '';
-            html += `<div style="font-size: 12px; color: var(--text-dim); margin: 8px 4px 20px; display: flex; align-items: center; gap: 8px; opacity: 0.9; background: rgba(255, 255, 255, 0.03); padding: 8px 12px; border-radius: 6px; border-left: 3px solid var(--primary, #ff5500);">
-                <span style="font-size: 14px;">📊</span>
-                <span><strong>Procenta</strong> u týmů = šance na postup (${qfLabel}${piLabel}) • Monte Carlo simulace (10 000 iterací zbývajících zápasů)</span>
-            </div>`;
-        }
+        if (showZoneProbabilityView) probabilityGroupsHtml += `</div></section>`;
     }
 
     // ==========================================
@@ -2257,6 +2203,28 @@ async function generateLeftPanel(data, isHistory = false) {
         html += `</tbody></table><br>`;
     }
 
+    html += `</div>`; // Ukončení pohledu tabulky
+    if (showZoneProbabilityView) {
+        html += `<section class="zone-probability-view" data-standings-view-panel="probabilities" hidden>
+        <header class="zone-probability-header">
+            <div>
+                <h2>Šance týmů na konečné umístění</h2>
+                <p>Monte Carlo simulace 10 000 možných dohrání zbývajících zápasů.</p>
+            </div>
+            <div class="zone-probability-legend" aria-label="Význam barev">
+                ${Number(leagueObj?.quarterfinal) > 0 ? `<span><i class="zone-probability-swatch zone-probability-swatch--quarterfinal"></i>Top ${Number(leagueObj.quarterfinal)}</span>` : ''}
+                ${Number(leagueObj?.playin) > Number(leagueObj?.quarterfinal) ? `<span><i class="zone-probability-swatch zone-probability-swatch--playin"></i>Předkolo</span>` : ''}
+                <span><i class="zone-probability-swatch zone-probability-swatch--neutral"></i>Mimo play-off</span>
+                ${Number(leagueObj?.relegation) > 0 ? `<span><i class="zone-probability-swatch zone-probability-swatch--relegation"></i>Baráž / sestup</span>` : ''}
+            </div>
+        </header>
+        ${zoneProbabilityJobId ? `<div class="zone-prob-loading" data-zone-probability-loading role="status" aria-live="polite">
+            <span data-zone-probability-loading-text>Počítám pravděpodobnosti…</span>
+            <span class="zone-prob-loading-track" role="progressbar" aria-label="Výpočet pravděpodobností probíhá" aria-valuemin="0" aria-valuemax="100"><span aria-hidden="true"></span></span>
+        </div>` : `<p class="zone-probability-unavailable" data-zone-probability-loading role="status">Pravděpodobnosti se nepodařilo načíst.</p>`}
+        <div class="zone-probability-groups">${probabilityGroupsHtml}</div>
+    </section>`;
+    }
     html += `</div>`; // Ukončení divu regularTable
 
     // ==========================================
@@ -2357,8 +2325,8 @@ async function generateLeftPanel(data, isHistory = false) {
         <script src="/js/team-stats.js" defer></script>
     `;
 
-    if (zoneProbabilityJobId) {
-        html += `<script src="/js/zone-probabilities.js" data-job-id="${escapeHtmlAttribute(zoneProbabilityJobId)}" defer></script>`;
+    if (showZoneProbabilityView) {
+        html += `<script src="/js/zone-probabilities.js" data-job-id="${escapeHtmlAttribute(zoneProbabilityJobId || '')}" defer></script>`;
     }
 
     return html;
@@ -2742,7 +2710,7 @@ async function createStandingsImage(teamsData, title, withWatermark = true, opti
             // Stejně jako na webu: Top QF a Top playin (QF + playin kumulativně).
             const hasPlayin = playin > quarterfinal;
             const badges = [];
-            // Stejné zaokrouhlení jako formatZoneProb na webu: 100 % jen když hodnota
+            // Stejné zaokrouhlení jako ve webovém přehledu: 100 % jen když hodnota
             // je skutečně 100 (zoneProbability už započítává clinch), jinak max 99.99 %.
             const fmtProb = (v) => {
                 const r = Math.round((v || 0) * 100) / 100;
