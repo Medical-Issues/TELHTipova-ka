@@ -171,6 +171,7 @@ router.get('/', requireAdmin, async (req, res) => {
 
     let clinchMode = 'strict';
     if (settingsData && settingsData.clinchMode) clinchMode = settingsData.clinchMode;
+    const christmasThemeEnabled = settingsData?.christmasThemeEnabled === true;
 
     // OPRAVA: Filter teams and matches by selectedSeason (admin sezóna) - admin sees all teams from selected season (active and inactive)
     const teamsFromCurrentSeason = teams.filter(t => t.season === selectedSeason);
@@ -285,6 +286,21 @@ router.get('/', requireAdmin, async (req, res) => {
             <button id="toggleRegistrations" class="btn ${settingsData && settingsData.registrationsBlocked ? 'btn-danger' : 'btn-success'} btn-lg">
               ${settingsData && settingsData.registrationsBlocked ? '🔒 BLOKOVÁNY' : '🔓 POVOLENY'}
             </button>
+          </div>
+
+          <!-- Vánoční vzhled -->
+          <div class="setting-item">
+            <div class="setting-info">
+              <label class="setting-label">🎄 Vánoční vzhled</label>
+              <span class="setting-description">Vzhled uživatelské části je nyní ${christmasThemeEnabled ? 'zapnutý' : 'vypnutý'}.</span>
+            </div>
+            <form method="POST" action="/admin/settings/christmas-theme">
+              <input type="hidden" name="_csrf" value="${escapeHtml(req.session.csrfToken || '')}">
+              <input type="hidden" name="enabled" value="${christmasThemeEnabled ? 'false' : 'true'}">
+              <button type="submit" class="btn ${christmasThemeEnabled ? 'btn-danger' : 'btn-success'} btn-lg">
+                ${christmasThemeEnabled ? 'Vypnout vánoční vzhled' : 'Zapnout vánoční vzhled'}
+              </button>
+            </form>
           </div>
           
           <!-- Vybraná sezóna -->
@@ -9280,6 +9296,33 @@ router.post('/users/email-requirement', express.urlencoded({ extended: true }), 
         return res.status(500).send('Nastavení se nepodařilo uložit. Zkuste to prosím znovu.');
     }
     res.redirect('/admin/users?emailRequirementSaved=1');
+});
+
+router.post('/settings/christmas-theme', express.urlencoded({ extended: true }), requireAdmin, async (req, res) => {
+    if (!req.body._csrf || req.body._csrf !== req.session.csrfToken) {
+        return res.status(403).send('Neplatný CSRF token.');
+    }
+    if (req.body.enabled !== 'true' && req.body.enabled !== 'false') {
+        return res.status(400).send('Neplatná hodnota vánočního vzhledu.');
+    }
+
+    const christmasThemeEnabled = req.body.enabled === 'true';
+    try {
+        const collection = await Settings.getCollection();
+        await collection.updateOne({}, { $set: { christmasThemeEnabled, updatedAt: new Date() } }, { upsert: true });
+        await logAdminAction(
+            req.session.user,
+            'ZMĚNA_VÁNOČNÍHO_VZHLEDU',
+            `Vánoční vzhled ${christmasThemeEnabled ? 'zapnut' : 'vypnut'}`,
+            'admin',
+            null,
+            req
+        );
+    } catch (error) {
+        console.error('Nastavení vánočního vzhledu se nepodařilo uložit:', error);
+        return res.status(500).send('Nastavení se nepodařilo uložit. Zkuste to prosím znovu.');
+    }
+    res.redirect('/admin');
 });
 
 router.post('/users/:username/subscriptions/:subscriptionId/remove', express.urlencoded({ extended: true }), requireAdmin, async (req, res) => {
