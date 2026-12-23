@@ -8,6 +8,7 @@ const { Settings } = require('../utils/mongoDataAccess');
 const brand = require('../utils/imageBranding');
 const { drawBrandedBackground } = brand;
 const { getVapidSubject } = require('../utils/vapidSubject');
+const { getUserTipForMatch } = require('../utils/matchTipLookup');
 require('dotenv').config();
 
 async function getNotificationImageBranding() {
@@ -918,8 +919,7 @@ cron.schedule('* * * * *', async () => {
             if (!u.subscriptions || u.subscriptions.length === 0) return;
 
             const untipped = matchInfos.filter(info => {
-                const userTipsForSeason = u.tips?.[info.match.season]?.[info.match.liga] || [];
-                return !userTipsForSeason.find(t => Number(t.matchId) === Number(info.match.id));
+                return !getUserTipForMatch(u, info.match);
             });
 
             if (untipped.length > 0) {
@@ -988,8 +988,7 @@ cron.schedule('* * * * *', async () => {
             if (!match || match.result || match.postponed || match.locked) continue;
 
             // Uživatel si mezitím tip už doplnil -> připomínka netřeba
-            const userTipsForSeason = u.tips?.[match.season]?.[match.liga] || [];
-            const hasTip = userTipsForSeason.find(t => Number(t.matchId) === Number(match.id));
+            const hasTip = getUserTipForMatch(u, match);
             if (hasTip) continue;
 
             const homeTeam = snoozeTeams?.find(t => t.id === match.homeTeamId);
