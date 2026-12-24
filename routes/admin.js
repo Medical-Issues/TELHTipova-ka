@@ -72,6 +72,7 @@ const { getMatchEditTeamOptions } = require('../utils/matchEditPage');
 const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, ensureFriendlyLeagueEnabled } = require('../utils/matchType');
 const { normalizeSubscriptions, getSubscriptionId, getSubscriptionLabel, findSubscriptionById, buildSubscriptionRemovalUpdate } = require('../utils/notificationSubscriptions');
 const { hasVerifiedEmail, isEmailVerificationExempt, isValidPassword } = require('../utils/accountSecurity');
+const { getBulkMatchSelection } = require('../utils/bulkMatchSelection');
 
 const leagueLogoUpload = multer({
     storage: multer.memoryStorage(),
@@ -9661,8 +9662,7 @@ router.post('/matches/bulk-delete', express.urlencoded({ extended: true }), requ
 // ==========================================
 router.get('/matches/bulk-lock', requireAdmin, async (req, res) => {
     try {
-        const liga = escapeHtml(req.query.liga);
-        const season = escapeHtml(req.query.season);
+        const { liga, season } = getBulkMatchSelection(req.query);
 
         // Načtení dat
         const allMatches = await Matches.findAll();
@@ -9721,14 +9721,14 @@ router.get('/matches/bulk-lock', requireAdmin, async (req, res) => {
                         <label style="display: flex; flex-direction: column; color: orangered;">
                             Sezóna:
                             <select name="season" id="seasonSelect" required style="padding: 10px; background-color: #222; border: 1px solid orangered; color: white;">
-                                ${allSeasons.length > 0 ? allSeasons.map(s => `<option value="${s}" ${s === currentSeason ? 'selected' : ''}>${s}</option>`).join('') : '<option value="">Žádné sezóny</option>'}
+                                ${allSeasons.length > 0 ? allSeasons.map(s => `<option value="${escapeHtml(String(s))}" ${s === currentSeason ? 'selected' : ''}>${escapeHtml(String(s))}</option>`).join('') : '<option value="">Žádné sezóny</option>'}
                             </select>
                         </label>
 
                         <label style="display: flex; flex-direction: column; color: orangered;">
                             Liga:
                             <select name="liga" id="leagueSelect" required style="padding: 10px; background-color: #222; border: 1px solid orangered; color: white;">
-                                ${allLeagues.length > 0 ? allLeagues.map(l => `<option value="${l}" ${l === allLeagues[0] ? 'selected' : ''}>${l}</option>`).join('') : '<option value="">Žádné ligy</option>'}
+                                ${allLeagues.length > 0 ? allLeagues.map(l => `<option value="${escapeHtml(String(l))}" ${l === allLeagues[0] ? 'selected' : ''}>${escapeHtml(String(l))}</option>`).join('') : '<option value="">Žádné ligy</option>'}
                             </select>
                         </label>
 
@@ -9760,6 +9760,8 @@ router.get('/matches/bulk-lock', requireAdmin, async (req, res) => {
     }
     
     // Zobrazení přehledu zápasů pro vybranou ligu a sezónu
+    const htmlLiga = escapeHtml(liga);
+    const htmlSeason = escapeHtml(season);
     const filteredMatches = allMatches.filter(m => m.liga === liga && m.season === season);
     
     // Helper funkce pro kontrolu zamčení - musí odpovídat POST endpointu
@@ -9775,7 +9777,7 @@ router.get('/matches/bulk-lock', requireAdmin, async (req, res) => {
     <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-        <title>Hromadné zamknutí - ${liga}</title>
+        <title>Hromadné zamknutí - ${htmlLiga}</title>
         <link rel="stylesheet" href="/css/styles.css">
         <link rel="icon" href="/images/logo.png">
     </head>
@@ -9794,7 +9796,7 @@ router.get('/matches/bulk-lock', requireAdmin, async (req, res) => {
 
         <main class="main_page" style="flex-direction: column; align-items: center;">
             <div class="stats-container" style="width: 100%; max-width: 700px;">
-                <h2 style="color: orangered;">${liga} - ${season}</h2>
+                <h2 style="color: orangered;">${htmlLiga} - ${htmlSeason}</h2>
                 
                 <div style="display: flex; gap: 20px; margin: 20px 0; justify-content: center;">
                     <div style="background: rgba(0,255,0,0.1); border: 1px solid #00ff00; padding: 15px;  text-align: center;">
@@ -9816,10 +9818,10 @@ router.get('/matches/bulk-lock', requireAdmin, async (req, res) => {
                 </p>
                 
                 <div style="display: flex; gap: 15px; justify-content: center; flex-wrap: wrap;">
-                    <form method="POST" action="/admin/matches/bulk-lock" onsubmit="return confirm('Opravdu chceš ZAMKNOUT všechny ${unlockedCount} odemčené zápasy v lize ${liga}?');">
+                    <form method="POST" action="/admin/matches/bulk-lock" onsubmit="return confirm('Opravdu chceš ZAMKNOUT všech ${unlockedCount} odemčených zápasů?');">
                         <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
-                        <input type="hidden" name="liga" value="${liga}">
-                        <input type="hidden" name="season" value="${season}">
+                        <input type="hidden" name="liga" value="${htmlLiga}">
+                        <input type="hidden" name="season" value="${htmlSeason}">
                         <input type="hidden" name="action" value="lock">
                         <input type="hidden" name="redirectUrl" value="/admin/matches/bulk-lock?liga=${encodeURIComponent(liga)}&season=${encodeURIComponent(season)}">
                         <button type="submit" class="action-btn delete-btn" style="font-size: 16px; padding: 15px 30px;" ${unlockedCount === 0 ? 'disabled style="opacity:0.5;"' : ''}>
@@ -9827,10 +9829,10 @@ router.get('/matches/bulk-lock', requireAdmin, async (req, res) => {
                         </button>
                     </form>
                     
-                    <form method="POST" action="/admin/matches/bulk-lock" onsubmit="return confirm('Opravdu chceš ODEMKNOUT všechny ${lockedCount} zamčené zápasy v lize ${liga}?');">
+                    <form method="POST" action="/admin/matches/bulk-lock" onsubmit="return confirm('Opravdu chceš ODEMKNOUT všech ${lockedCount} zamčených zápasů?');">
                         <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
-                        <input type="hidden" name="liga" value="${liga}">
-                        <input type="hidden" name="season" value="${season}">
+                        <input type="hidden" name="liga" value="${htmlLiga}">
+                        <input type="hidden" name="season" value="${htmlSeason}">
                         <input type="hidden" name="action" value="unlock">
                         <input type="hidden" name="redirectUrl" value="/admin/matches/bulk-lock?liga=${encodeURIComponent(liga)}&season=${encodeURIComponent(season)}">
                         <button type="submit" class="action-btn edit-btn" style="font-size: 16px; padding: 15px 30px;" ${lockedCount === 0 ? 'disabled style="opacity:0.5;"' : ''}>
@@ -9838,10 +9840,10 @@ router.get('/matches/bulk-lock', requireAdmin, async (req, res) => {
                         </button>
                     </form>
                     
-                    <form method="POST" action="/admin/matches/bulk-delete" onsubmit="return confirm('⚠️ POZOR! Opravdu chceš SMAZAT všechny ${unevaluatedCount} NEVYHODNOCENÉ zápasy v lize ${liga}?\\n\\nVyhodnocené zápasy zůstanou zachovány.');">
+                    <form method="POST" action="/admin/matches/bulk-delete" onsubmit="return confirm('⚠️ POZOR! Opravdu chceš SMAZAT všech ${unevaluatedCount} NEVYHODNOCENÝCH zápasů?\\n\\nVyhodnocené zápasy zůstanou zachovány.');">
                         <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
-                        <input type="hidden" name="liga" value="${liga}">
-                        <input type="hidden" name="season" value="${season}">
+                        <input type="hidden" name="liga" value="${htmlLiga}">
+                        <input type="hidden" name="season" value="${htmlSeason}">
                         <input type="hidden" name="redirectUrl" value="/admin/matches/bulk-lock?liga=${encodeURIComponent(liga)}&season=${encodeURIComponent(season)}">
                         <button type="submit" class="action-btn delete-btn" style="font-size: 16px; padding: 15px 30px; background: #8B0000; border-color: #ff0000;" ${unevaluatedCount === 0 ? 'disabled style="opacity:0.5;"' : ''}>
                             🗑️ Smazat nevyhodnocené (${unevaluatedCount})
