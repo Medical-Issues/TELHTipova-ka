@@ -9,6 +9,7 @@ const brand = require('../utils/imageBranding');
 const { drawBrandedBackground } = brand;
 const { getVapidSubject } = require('../utils/vapidSubject');
 const { getUserTipForMatch } = require('../utils/matchTipLookup');
+const { getNotificationPreferences, shouldSendNotification, shouldSendReminder } = require('../utils/notificationPreferences');
 require('dotenv').config();
 
 async function getNotificationImageBranding() {
@@ -575,7 +576,9 @@ const notifyNewMatches = async () => {
         ]
     };
     const users = await getUsers();
-    users.forEach(u => sendToUserDevices(u, payload));
+    users.forEach(u => {
+        if (shouldSendNotification(u, 'newMatches')) sendToUserDevices(u, payload);
+    });
 };
 
 const notifyRoundCompleted = async (liga, season) => {
@@ -589,7 +592,9 @@ const notifyRoundCompleted = async (liga, season) => {
         requireInteraction: false
     };
     const users = await getUsers();
-    users.forEach(u => sendToUserDevices(u, payload));
+    users.forEach(u => {
+        if (shouldSendNotification(u, 'roundCompleted')) sendToUserDevices(u, payload);
+    });
 };
 
 const notifyResult = async (matchId, scoreHome, scoreAway) => {
@@ -651,7 +656,9 @@ const notifyResult = async (matchId, scoreHome, scoreAway) => {
     };
 
     const users = await getUsers();
-    users.forEach(u => sendToUserDevices(u, payload));
+    users.forEach(u => {
+        if (shouldSendNotification(u, 'matchResults')) sendToUserDevices(u, payload);
+    });
 };
 
 // PRŮBĚŽNÝ STAV SÉRIE - přijímá buď matchId nebo celý match objekt
@@ -706,7 +713,9 @@ const notifySeriesProgress = async (matchOrId, matchIndex, scoreHome, scoreAway,
     };
 
     const users = await getUsers();
-    users.forEach(u => sendToUserDevices(u, payload));
+    users.forEach(u => {
+        if (shouldSendNotification(u, 'seriesProgress')) sendToUserDevices(u, payload);
+    });
 };
 
 const notifyMatchUpdate = async (matchId, details) => {
@@ -742,7 +751,9 @@ const notifyMatchUpdate = async (matchId, details) => {
     };
 
     const users = await getUsers();
-    users.forEach(u => sendToUserDevices(u, payload));
+    users.forEach(u => {
+        if (shouldSendNotification(u, 'matchUpdates')) sendToUserDevices(u, payload);
+    });
 };
 
 // ZMĚNA: Přidáno async a parametr involvedTeams + customImageUrl
@@ -784,7 +795,9 @@ const notifyTransfer = async (message, involvedTeams = [], customImageUrl = null
         ]
     };
     const users = await getUsers();
-    users.forEach(u => sendToUserDevices(u, payload));
+    users.forEach(u => {
+        if (shouldSendNotification(u, 'transfers')) sendToUserDevices(u, payload);
+    });
 };
 
 const notifyLeagueEnd = async (liga, winnerTeam = null) => {
@@ -819,9 +832,10 @@ const notifyLeagueEnd = async (liga, winnerTeam = null) => {
             { action: 'close', title: 'Zavřít' }
         ]
     };
-
     const users = await getUsers();
-    users.forEach(u => sendToUserDevices(u, payload));
+    users.forEach(u => {
+        if (shouldSendNotification(u, 'leagueEnd')) sendToUserDevices(u, payload);
+    });
 };
 
 // --- AUTOMATICKÉ NOTIFIKACE (CRON) ---
@@ -843,6 +857,18 @@ function matchCountWord(n) {
     if (n === 1) return 'zápas';
     if (n >= 2 && n <= 4) return 'zápasy';
     return 'zápasů';
+}
+
+function reminderTimeText(minutes) {
+    const labels = {
+        30: '30 minut',
+        60: 'hodinu',
+        120: '2 hodiny',
+        240: '4 hodiny',
+        720: '12 hodin',
+        1440: '24 hodin'
+    };
+    return labels[minutes] || `${minutes} minut`;
 }
 
 function matchesPragueMinute(datetime, targetParts) {
@@ -870,12 +896,14 @@ cron.schedule('* * * * *', async () => {
 
     if (!users || users.length === 0) return;
 
-    const targetTimes = [
-        { minutes: 240, type: "4h" },
-        { minutes: 60, type: "1h" }
-    ];
+    const targetTimes = [...new Set(users.flatMap(user => {
+        const preferences = getNotificationPreferences(user);
+        return preferences.categories.matchReminders ? preferences.reminderMinutes : [];
+    }))]
+        .sort((a, b) => b - a)
+        .map(minutes => ({ minutes }));
 
-    for (const { minutes, type } of targetTimes) {
+    for (const { minutes } of targetTimes) {
         const targetParts = getPragueDateParts(new Date(now.getTime() + minutes * 60 * 1000));
 
         const upcomingMatches = matches.filter(m => {
@@ -899,9 +927,9 @@ cron.schedule('* * * * *', async () => {
             };
         });
 
-        const timeText = type === "4h" ? "4 hodiny" : "hodinu";
+        const timeText = reminderTimeText(minutes);
         // Unikátní tag pro dané kolo a typ připomínky - notifikace se přepíše, nesčítá se
-        const roundTag = `tip-reminder-${type}-${targetParts.year}-${targetParts.month}-${targetParts.day}-${targetParts.hour}-${targetParts.minute}`;
+        const roundTag = `tip-reminder-${minutes}m-${targetParts.year}-${targetParts.month}-${targetParts.day}-${targetParts.hour}-${targetParts.minute}`;
 
         // Obrázek celého kola - generuje se JEDNOU pro všechny uživatele (ne per-user)
         let roundImageUrl = null;
@@ -921,13 +949,14 @@ cron.schedule('* * * * *', async () => {
             const untipped = matchInfos.filter(info => {
                 return !getUserTipForMatch(u, info.match);
             });
+            if (!shouldSendReminder(u, minutes, untipped.length)) return;
 
             if (untipped.length > 0) {
                 const names = untipped.slice(0, 3).map(i => `${i.homeName} vs ${i.awayName}`).join(', ');
                 const moreText = untipped.length > 3 ? ` a dalších ${untipped.length - 3}` : '';
                 sendToUserDevices(u, {
-                    title: type === "4h" ? "🔔 Nezapomeň si tipnout!" : "⏳ Poslední šance!",
-                    TTL: type === "4h" ? 14400 : 3600,
+                    title: minutes <= 60 ? "⏳ Poslední šance!" : "🔔 Nezapomeň si tipnout!",
+                    ttl: minutes * 60,
                     body: `Za ${timeText} začíná ${untipped.length} ${matchCountWord(untipped.length)}: ${names}${moreText}. Ještě nemáš tipnuto!`,
                     icon: '/images/logo.png',
                     image: roundImageUrl,
@@ -941,11 +970,14 @@ cron.schedule('* * * * *', async () => {
                         { action: 'snooze', title: '⏰ Za 15 min' }
                     ]
                 });
-            } else if (type === "1h") {
-                // Všechny tipy na toto kolo má uživatel hotové - jen krátká info notifikace
+            } else {
+                const preferences = getNotificationPreferences(u);
+                const hasDoneMessage = preferences.categories.allTipsDone;
                 sendToUserDevices(u, {
-                    title: "✅ Všechno máš natipované!",
-                    body: `Za hodinu začíná ${matchInfos.length} ${matchCountWord(matchInfos.length)} a všechny tipy máš hotové. Hodně štěstí!`,
+                    title: hasDoneMessage ? "✅ Všechno máš natipované!" : "🏒 Zápasy se blíží",
+                    body: hasDoneMessage
+                        ? `Za ${timeText} začíná ${matchInfos.length} ${matchCountWord(matchInfos.length)} a všechny tipy máš hotové. Hodně štěstí!`
+                        : `Za ${timeText} začíná ${matchInfos.length} ${matchCountWord(matchInfos.length)}. Připrav se na začátek!`,
                     icon: '/images/logo.png',
                     image: roundImageUrl,
                     vibrate: [100, 100, 250, 500, 100, 100, 250],
@@ -1000,7 +1032,7 @@ cron.schedule('* * * * *', async () => {
             });
         }
 
-        if (dueMatches.length > 0) {
+        if (dueMatches.length > 0 && shouldSendNotification(u, 'matchReminders')) {
             const names = dueMatches.slice(0, 3).map(i => `${i.homeName} vs ${i.awayName}`).join(', ');
             const moreText = dueMatches.length > 3 ? ` a dalších ${dueMatches.length - 3}` : '';
             sendToUserDevices(u, {

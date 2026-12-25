@@ -11,6 +11,7 @@ const { createOneTimeToken, hashToken, normalizeEmail, isValidEmail, isValidPass
 const { isEmailRequired } = require('../utils/emailRequirement');
 const { getPublicOrigin, sendAccountEmail } = require('../utils/accountEmail');
 const { normalizeSubscriptions, getSubscriptionId, getSubscriptionLabel, findSubscriptionById, buildSubscriptionRemovalUpdate } = require('../utils/notificationSubscriptions');
+const { NOTIFICATION_CATEGORIES, REMINDER_PRESETS, getNotificationPreferences, parseNotificationPreferences } = require('../utils/notificationPreferences');
 
 const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
 const EMAIL_VERIFICATION_TTL_MS = 30 * 60 * 1000;
@@ -42,7 +43,7 @@ function hasValidCsrfToken(req) {
 }
 
 function renderSimpleAuthPage(title, body) {
-    return `<!DOCTYPE html><html lang="cs"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>${title} – Tipovačka</title><link rel="stylesheet" href="/css/modern-design.css"><link rel="icon" href="/images/logo.png"><style>.account-shell{max-width:760px;margin:40px auto;padding:24px}.account-card{margin:18px 0;padding:24px;border:1px solid var(--border-subtle,#334155);border-radius:16px;background:var(--surface-card,#111827)}.account-card h2{margin-top:0}.account-form{display:grid;gap:14px}.account-form label{display:grid;gap:6px}.account-form input{width:100%;padding:12px;border:1px solid var(--border-subtle,#475569);border-radius:8px}.account-form button,.account-action{padding:10px 16px;border:0;border-radius:8px;cursor:pointer}.account-notice{padding:12px;border-radius:8px;background:rgba(34,197,94,.12)}.account-error{background:rgba(239,68,68,.12)}.account-device{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border-subtle,#334155)}.account-device form{margin:0}.account-muted{color:var(--text-muted,#94a3b8)}.account-nav{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}</style></head><body class="usersite"><main class="account-shell"><div class="account-nav"><a href="/">← Zpět do tipovačky</a><a href="/auth/logout">Odhlásit</a></div><h1>${title}</h1>${body}</main></body></html>`;
+    return `<!DOCTYPE html><html lang="cs"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>${title} – Tipovačka</title><link rel="stylesheet" href="/css/modern-design.css"><link rel="icon" href="/images/logo.png"><style>.account-shell{max-width:760px;margin:40px auto;padding:24px}.account-card{margin:18px 0;padding:24px;border:1px solid var(--border-subtle,#334155);border-radius:16px;background:var(--surface-card,#111827)}.account-card h2{margin-top:0}.account-form{display:grid;gap:14px}.account-form label{display:grid;gap:6px}.account-form input{width:100%;padding:12px;border:1px solid var(--border-subtle,#475569);border-radius:8px}.account-form button,.account-action{padding:10px 16px;border:0;border-radius:8px;cursor:pointer}.account-notice{padding:12px;border-radius:8px;background:rgba(34,197,94,.12)}.account-error{background:rgba(239,68,68,.12)}.account-device{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border-subtle,#334155)}.account-device form{margin:0}.account-muted{color:var(--text-muted,#94a3b8)}.account-nav{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.notification-option{display:flex!important;align-items:center;gap:10px;padding:8px 0}.notification-option input{width:auto!important;padding:0!important;margin:0}.notification-options{display:grid;gap:2px}.notification-reminder-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,auto);align-items:center;gap:12px}.notification-reminder-row select{max-width:100%;padding:8px 10px;border:1px solid var(--border-subtle,#475569);border-radius:8px;background:var(--surface-card,#111827);color:inherit}.notification-mode{margin:0;padding:14px;border:1px solid var(--border-subtle,#334155);border-radius:10px}.notification-mode legend{padding:0 6px}.notification-mode label{display:flex;align-items:flex-start;gap:8px;padding:6px 0}.notification-mode input{width:auto;padding:0;margin-top:4px}@media(max-width:520px){.notification-reminder-row{grid-template-columns:1fr}}</style></head><body class="usersite"><main class="account-shell"><div class="account-nav"><a href="/">← Zpět do tipovačky</a><a href="/auth/logout">Odhlásit</a></div><h1>${title}</h1>${body}</main></body></html>`;
 }
 
 function renderForgotPasswordPage(req, notice = '') {
@@ -71,6 +72,13 @@ function renderAccountPage(req, user, notice = '') {
         : '';
     const noticeHtml = notice ? `<p class="account-notice">${escapeHtml(notice)}</p>` : '';
     const subscriptions = normalizeSubscriptions(user);
+    const notificationPreferences = getNotificationPreferences(user);
+    const notificationCategoryFields = NOTIFICATION_CATEGORIES.map(({ key, label }) => `
+            <label class="notification-option"><input type="checkbox" name="categories" value="${key}" ${notificationPreferences.categories[key] ? 'checked' : ''}><span>${escapeHtml(label)}</span></label>
+        `).join('');
+    const reminderTimeFields = REMINDER_PRESETS.map(({ minutes, label }) => `
+            <div class="notification-reminder-row"><label class="notification-option"><input type="checkbox" name="reminderMinutes" value="${minutes}" ${notificationPreferences.reminderMinutes.includes(minutes) ? 'checked' : ''}><span>${escapeHtml(label)} před začátkem</span></label><select name="reminderMode_${minutes}" aria-label="Připomínka ${escapeHtml(label)} před začátkem"><option value="only-missing" ${notificationPreferences.reminderModes[minutes] === 'only-missing' ? 'selected' : ''}>Jen pokud mi chybí tip</option><option value="all-games" ${notificationPreferences.reminderModes[minutes] === 'all-games' ? 'selected' : ''}>I když už mám tip</option></select></div>
+        `).join('');
     const pendingEmailValue = !user.emailVerified ? (user.emailChange?.email || user.email || '') : '';
     const emailFieldLabel = user.emailVerified ? 'Nový e-mail' : 'E-mail';
     const subscriptionRows = subscriptions.length
@@ -80,6 +88,7 @@ function renderAccountPage(req, user, notice = '') {
     return renderSimpleAuthPage('Nastavení účtu', `${noticeHtml}${emailRequired}
         <section class="account-card"><h2>E-mail pro obnovu hesla</h2>${verifiedEmail}${pendingEmail}<form class="account-form" method="POST" action="/auth/account/email"><input type="hidden" name="_csrf" value="${csrfToken}"><label>${emailFieldLabel}<input type="email" name="email" autocomplete="email" maxlength="254" value="${escapeHtml(pendingEmailValue)}" required></label><label>Potvrďte heslem<input type="password" name="currentPassword" autocomplete="current-password" required></label><button type="submit">Odeslat ověřovací odkaz</button></form></section>
         <section class="account-card"><h2>Změna hesla</h2><form class="account-form" method="POST" action="/auth/account/password"><input type="hidden" name="_csrf" value="${csrfToken}"><label>Současné heslo<input type="password" name="currentPassword" autocomplete="current-password" required></label><label>Nové heslo (alespoň 8 znaků)<input type="password" name="newPassword" autocomplete="new-password" minlength="8" maxlength="72" required></label><label>Nové heslo znovu<input type="password" name="confirmPassword" autocomplete="new-password" minlength="8" maxlength="72" required></label><button type="submit">Změnit heslo</button></form></section>
+        <section class="account-card"><h2>Oznámení</h2><p class="account-muted">Vyber si, které push zprávy chceš dostávat. Změny se týkají tohoto účtu a všech jeho připojených zařízení; kritická bezpečnostní upozornění administrátorům se tím nevypínají.</p><form class="account-form" method="POST" action="/auth/account/notifications"><input type="hidden" name="_csrf" value="${csrfToken}"><fieldset class="notification-mode"><legend>Typy oznámení</legend><div class="notification-options">${notificationCategoryFields}</div></fieldset><fieldset class="notification-mode"><legend>Časy připomínek před zápasem</legend><p class="account-muted">U každého času si vyber, zda připomenout jen chybějící tipy, nebo i zápasy, na které už máš natipováno. Nabídka začíná týden před zápasem.</p><div class="notification-options">${reminderTimeFields}</div></fieldset><button type="submit">Uložit nastavení oznámení</button></form></section>
         <section class="account-card"><h2>Push notifikace · zařízení</h2><p class="account-muted">Odebráním se zařízení přestane dostávat push zprávy z tohoto účtu. Samotné nastavení prohlížeče se tím nemění.</p>${subscriptionRows}</section>`);
 }
 
@@ -390,9 +399,29 @@ router.get('/account', requireLogin, async (req, res) => {
         'password-changed': 'Heslo bylo změněno.',
         'email-verified': 'E-mail byl úspěšně ověřen.',
         'device-removed': 'Odběr zařízení byl odebrán.',
+        'notifications-saved': 'Nastavení oznámení bylo uloženo.',
         'email-required': 'Než budete pokračovat, doplňte a ověřte svůj e-mail.'
     };
     res.send(renderAccountPage(req, user, messages[req.query.status] || ''));
+});
+
+router.post('/account/notifications', requireLogin, async (req, res) => {
+    if (!hasValidCsrfToken(req)) return res.status(403).send('Neplatný CSRF token.');
+
+    try {
+        const preferences = parseNotificationPreferences(req.body || {});
+        const collection = await Users.getCollection();
+        const result = await collection.updateOne(
+            { username: req.session.user },
+            { $set: { notificationPreferences: preferences, updatedAt: new Date() } }
+        );
+        if (!result.matchedCount) return res.status(404).send('Uživatelský účet nebyl nalezen.');
+        res.redirect('/auth/account?status=notifications-saved');
+    } catch (error) {
+        console.error('[auth] Uložení nastavení oznámení selhalo:', error.message);
+        const user = await Users.findOne({ username: req.session.user });
+        res.status(500).send(renderAccountPage(req, user || {}, 'Nastavení oznámení se nepodařilo uložit. Zkuste to prosím znovu.'));
+    }
 });
 
 router.post('/account/password', requireLogin, async (req, res) => {
