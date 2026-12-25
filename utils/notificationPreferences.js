@@ -1,25 +1,29 @@
 const REMINDER_PRESETS = [
-    { minutes: 10080, label: '7 dní' },
-    { minutes: 4320, label: '3 dny' },
-    { minutes: 2880, label: '2 dny' },
-    { minutes: 1440, label: '24 hodin' },
-    { minutes: 720, label: '12 hodin' },
-    { minutes: 240, label: '4 hodiny' },
-    { minutes: 120, label: '2 hodiny' },
-    { minutes: 60, label: '1 hodina' },
-    { minutes: 30, label: '30 minut' }
+    { minutes: 10080, label: '7 dní', notificationText: '7 dní' },
+    { minutes: 4320, label: '3 dny', notificationText: '3 dny' },
+    { minutes: 2880, label: '2 dny', notificationText: '2 dny' },
+    { minutes: 1440, label: '24 hodin', notificationText: '24 hodin' },
+    { minutes: 720, label: '12 hodin', notificationText: '12 hodin' },
+    { minutes: 240, label: '4 hodiny', notificationText: '4 hodiny' },
+    { minutes: 120, label: '2 hodiny', notificationText: '2 hodiny' },
+    { minutes: 60, label: '1 hodina', notificationText: 'hodinu' },
+    { minutes: 30, label: '30 minut', notificationText: '30 minut' }
 ];
 
 const NOTIFICATION_CATEGORIES = [
     { key: 'matchReminders', label: 'Připomínky před zápasem' },
+    { key: 'snoozedReminders', label: 'Odložená připomínka po 15 minutách' },
     { key: 'allTipsDone', label: 'Potvrzení, že mám všechny tipy hotové' },
     { key: 'newMatches', label: 'Nově vypsané zápasy' },
     { key: 'roundCompleted', label: 'Odehrané kolo' },
-    { key: 'matchResults', label: 'Vyhodnocené zápasy a série' },
+    { key: 'matchResults', label: 'Vyhodnocené zápasy' },
+    { key: 'seriesCompleted', label: 'Ukončené playoff série' },
     { key: 'seriesProgress', label: 'Průběžný stav playoff série' },
     { key: 'matchUpdates', label: 'Změny u zápasů' },
     { key: 'transfers', label: 'Novinky v přestupech' },
-    { key: 'leagueEnd', label: 'Ukončení základní části ligy' }
+    { key: 'leagueEnd', label: 'Ukončení základní části ligy' },
+    { key: 'adminBroadcast', label: 'Testovací ping od administrátora' },
+    { key: 'versionUpdates', label: 'Oznámení o nové verzi aplikace' }
 ];
 
 const DEFAULT_CATEGORIES = Object.fromEntries(NOTIFICATION_CATEGORIES.map(({ key }) => [key, true]));
@@ -38,6 +42,15 @@ function uniqueReminderMinutes(values) {
 function normalizeReminderMode(value, fallback = 'only-missing') {
     if (value === 'all-games' || value === 'only-missing') return value;
     return fallback;
+}
+
+function reminderTimeText(minutes) {
+    const preset = REMINDER_PRESETS.find(option => option.minutes === Number(minutes));
+    return preset?.notificationText || `${minutes} minut`;
+}
+
+function getMatchResultNotificationCategory(match) {
+    return match?.isPlayoff && Number(match.bo) > 1 ? 'seriesCompleted' : 'matchResults';
 }
 
 function getNotificationPreferences(user) {
@@ -116,7 +129,9 @@ module.exports = {
     NOTIFICATION_CATEGORIES,
     REMINDER_PRESETS,
     getNotificationPreferences,
+    getMatchResultNotificationCategory,
     parseNotificationPreferences,
+    reminderTimeText,
     shouldSendNotification,
     shouldSendReminder,
     uniqueReminderMinutes

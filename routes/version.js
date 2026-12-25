@@ -3,6 +3,19 @@ const router = express.Router();
 const { requireAdmin, logAdminAction } = require('../utils/fileUtils');
 const { connectToDatabase } = require('../config/database');
 const { esc } = require('../utils/html');
+const { Users } = require('../utils/mongoDataAccess');
+const { shouldSendNotification } = require('../utils/notificationPreferences');
+
+async function shouldShowVersionNotification(req) {
+    if (!req.session?.user) return true;
+    try {
+        const user = await Users.findOne({ username: req.session.user });
+        return shouldSendNotification(user, 'versionUpdates');
+    } catch (error) {
+        console.error('Nepodařilo se načíst nastavení oznámení o verzi:', error);
+        return true;
+    }
+}
 
 // GET - Získat aktuální verzi a changelog
 router.get('/version', async (req, res) => {
@@ -19,7 +32,8 @@ router.get('/version', async (req, res) => {
                 version: '1.0.0',
                 changelog: ['Počáteční verze'],
                 releasedAt: new Date(),
-                isInitial: true
+                isInitial: true,
+                showVersionNotification: await shouldShowVersionNotification(req)
             });
         }
         
@@ -28,7 +42,8 @@ router.get('/version', async (req, res) => {
             changelog: latestVersion.changelog || [],
             releasedAt: latestVersion.releasedAt,
             title: latestVersion.title || 'Nová aktualizace',
-            isInitial: false
+            isInitial: false,
+            showVersionNotification: await shouldShowVersionNotification(req)
         });
     } catch (error) {
         console.error('Chyba při získávání verze:', error);

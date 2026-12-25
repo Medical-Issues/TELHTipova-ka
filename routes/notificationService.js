@@ -9,7 +9,7 @@ const brand = require('../utils/imageBranding');
 const { drawBrandedBackground } = brand;
 const { getVapidSubject } = require('../utils/vapidSubject');
 const { getUserTipForMatch } = require('../utils/matchTipLookup');
-const { getNotificationPreferences, shouldSendNotification, shouldSendReminder } = require('../utils/notificationPreferences');
+const { getMatchResultNotificationCategory, getNotificationPreferences, reminderTimeText, shouldSendNotification, shouldSendReminder } = require('../utils/notificationPreferences');
 require('dotenv').config();
 
 async function getNotificationImageBranding() {
@@ -608,6 +608,7 @@ const notifyResult = async (matchId, scoreHome, scoreAway) => {
     if (!homeTeam || !awayTeam) return;
 
     const isSeries = match.isPlayoff && match.bo > 1;
+    const resultNotificationCategory = getMatchResultNotificationCategory(match);
 
     let title, body;
     if (isSeries) {
@@ -657,7 +658,7 @@ const notifyResult = async (matchId, scoreHome, scoreAway) => {
 
     const users = await getUsers();
     users.forEach(u => {
-        if (shouldSendNotification(u, 'matchResults')) sendToUserDevices(u, payload);
+        if (shouldSendNotification(u, resultNotificationCategory)) sendToUserDevices(u, payload);
     });
 };
 
@@ -859,18 +860,6 @@ function matchCountWord(n) {
     return 'zápasů';
 }
 
-function reminderTimeText(minutes) {
-    const labels = {
-        30: '30 minut',
-        60: 'hodinu',
-        120: '2 hodiny',
-        240: '4 hodiny',
-        720: '12 hodin',
-        1440: '24 hodin'
-    };
-    return labels[minutes] || `${minutes} minut`;
-}
-
 function matchesPragueMinute(datetime, targetParts) {
     if (!datetime) return false;
 
@@ -967,7 +956,9 @@ cron.schedule('* * * * *', async () => {
                     requireInteraction: false,
                     actions: [
                         { action: 'open_match', title: 'Jdu tipnout! 🚀' },
-                        { action: 'snooze', title: '⏰ Za 15 min' }
+                        ...(shouldSendNotification(u, 'snoozedReminders')
+                            ? [{ action: 'snooze', title: '⏰ Za 15 min' }]
+                            : [])
                     ]
                 });
             } else {
@@ -1032,7 +1023,7 @@ cron.schedule('* * * * *', async () => {
             });
         }
 
-        if (dueMatches.length > 0 && shouldSendNotification(u, 'matchReminders')) {
+        if (dueMatches.length > 0 && shouldSendNotification(u, 'snoozedReminders')) {
             const names = dueMatches.slice(0, 3).map(i => `${i.homeName} vs ${i.awayName}`).join(', ');
             const moreText = dueMatches.length > 3 ? ` a dalších ${dueMatches.length - 3}` : '';
             sendToUserDevices(u, {

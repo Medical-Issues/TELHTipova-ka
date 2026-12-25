@@ -163,6 +163,10 @@
                 return;
             }
 
+            if (data.showVersionNotification === false) {
+                return;
+            }
+
             // Zobrazit notifikaci
             showVersionNotification(data);
         } catch (error) {

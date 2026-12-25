@@ -21,6 +21,7 @@ const mongoSanitize = require('express-mongo-sanitize');
 const { Users, LeagueBrandings } = require('./utils/mongoDataAccess');
 const { createStoredLeagueLogoHandler } = require('./utils/leagueLogoStorage');
 const { normalizeSubscriptions, buildSubscriptionRemovalUpdate } = require('./utils/notificationSubscriptions');
+const { shouldSendNotification } = require('./utils/notificationPreferences');
 const { checkAllTableTipsLockers, renderErrorHtml } = require('./utils/fileUtils');
 
 // MongoDB připojení a zálohování
@@ -714,6 +715,10 @@ app.post('/api/push/snooze', async (req, res) => {
         }
 
         const user = users[userIndex];
+        if (!shouldSendNotification(user, 'snoozedReminders')) {
+            return res.status(403).json({ error: 'Odložené připomínky máš vypnuté v nastavení oznámení.' });
+        }
+
         const reminders = Array.isArray(user.snoozedReminders) ? user.snoozedReminders : [];
         const idSet = new Set(ids.map(Number));
 

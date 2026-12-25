@@ -71,6 +71,7 @@ const { DECIDED_IN, formatMatchScore, getMatchDecision, getMatchPoints, normaliz
 const { getMatchEditTeamOptions } = require('../utils/matchEditPage');
 const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, ensureFriendlyLeagueEnabled } = require('../utils/matchType');
 const { normalizeSubscriptions, getSubscriptionId, getSubscriptionLabel, findSubscriptionById, buildSubscriptionRemovalUpdate } = require('../utils/notificationSubscriptions');
+const { shouldSendNotification: shouldSendUserNotification } = require('../utils/notificationPreferences');
 const { hasVerifiedEmail, isEmailVerificationExempt, isValidPassword } = require('../utils/accountSecurity');
 const { getBulkMatchSelection } = require('../utils/bulkMatchSelection');
 const { resolveDefaultLeague } = require('../utils/upcomingDefaultLeague');
@@ -9052,11 +9053,12 @@ router.get('/broadcast-ping', requireAdmin, async (req, res) => {
 
         // 2. OPRAVENÝ FILTR: Musíme vzít starý i nový formát
         const subscribers = users.filter(u =>
-            u.subscription || (u.subscriptions && u.subscriptions.length > 0)
+            (u.subscription || (u.subscriptions && u.subscriptions.length > 0))
+            && shouldSendUserNotification(u, 'adminBroadcast')
         );
 
         if (subscribers.length === 0) {
-            return res.send("<h2>Nikdo nemá zapnuté notifikace 😢</h2>");
+            return res.send("<h2>Nikdo nemá aktivní odběr s povoleným testovacím pingem 😢</h2>");
         }
 
         // 3. Příprava dat
