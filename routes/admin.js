@@ -73,6 +73,7 @@ const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, ensureFriendlyLeagueEnabled } = r
 const { normalizeSubscriptions, getSubscriptionId, getSubscriptionLabel, findSubscriptionById, buildSubscriptionRemovalUpdate } = require('../utils/notificationSubscriptions');
 const { hasVerifiedEmail, isEmailVerificationExempt, isValidPassword } = require('../utils/accountSecurity');
 const { getBulkMatchSelection } = require('../utils/bulkMatchSelection');
+const { resolveDefaultLeague } = require('../utils/upcomingDefaultLeague');
 
 const leagueLogoUpload = multer({
     storage: multer.memoryStorage(),
@@ -177,6 +178,16 @@ router.get('/', requireAdmin, async (req, res) => {
     // OPRAVA: Filter teams and matches by selectedSeason (admin sezóna) - admin sees all teams from selected season (active and inactive)
     const teamsFromCurrentSeason = teams.filter(t => t.season === selectedSeason);
     const matchesFromCurrentSeason = matches.filter(m => m.season === selectedSeason);
+    const configuredDefaultLeague = allowedLeaguesForSeason.includes(settingsData?.defaultLeague?.[selectedSeason])
+        ? settingsData.defaultLeague[selectedSeason]
+        : '';
+    const automaticDefaultLeague = resolveDefaultLeague(
+        '',
+        allowedLeaguesForSeason,
+        matchesFromCurrentSeason,
+        { season: selectedSeason }
+    );
+    const currentDefaultLeague = configuredDefaultLeague || automaticDefaultLeague;
 
     const leaguesFromMatches = [...new Set(matchesFromCurrentSeason.map(m => m.liga))];
     const leaguesFromTeams = [...new Set(teamsFromCurrentSeason.map(t => t.liga))];
@@ -391,17 +402,17 @@ router.get('/', requireAdmin, async (req, res) => {
           <div class="setting-item" style="background: rgba(255, 193, 7, 0.1);">
             <div class="setting-info">
               <label class="setting-label">🎯 Defaultní liga</label>
-              <span class="setting-description">Liga, která se automaticky zobrazí uživatelům (nastavení pro každou sezónu zvlášť)<br>
+              <span class="setting-description">Liga, která se automaticky zobrazí uživatelům (nastavení pro každou sezónu zvlášť). Automatika sleduje nejbližší dvouhodinový blok zápasů; při souběhu vybere ligu s nejvíce utkáními.<br>
                 <strong>Aktuálně zobrazeno pro sezónu:</strong> ${selectedSeason}<br>
-                <strong>Aktuální default:</strong> ${settingsData?.defaultLeague?.[selectedSeason] || allowedLeaguesForSeason[0] || 'Není nastaveno'}</span>
+                <strong>Aktuální default:</strong> ${escapeHtml(String(currentDefaultLeague || 'Není nastaveno'))}${configuredDefaultLeague ? ' (ručně)' : ' (automaticky)'}</span>
             </div>
             <form method="POST" action="/admin/settings/default-league" style="display: flex; align-items: center; gap: 10px;">
               <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
               <input type="hidden" name="season" value="${selectedSeason}">
               <select class="modern-select" name="defaultLeague" style="width: 200px;'">
-                <option value="">Automaticky (první veřejná)</option>
+                <option value="" ${configuredDefaultLeague ? '' : 'selected'}>Automaticky${automaticDefaultLeague ? ` – nyní ${escapeHtml(automaticDefaultLeague)}` : ''}</option>
                 ${allowedLeaguesForSeason.map(l => `
-                  <option value="${l}" ${settingsData?.defaultLeague?.[selectedSeason] === l ? 'selected' : ''}>${l}</option>
+                  <option value="${escapeHtml(l)}" ${configuredDefaultLeague === l ? 'selected' : ''}>${escapeHtml(l)}</option>
                 `).join('')}
               </select>
               <button type="submit" class="btn btn-primary">🎯 Uložit</button>

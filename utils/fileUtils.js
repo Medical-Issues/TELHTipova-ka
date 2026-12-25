@@ -16,6 +16,7 @@ const { calculateTeamMatchStats } = require('./teamMatchStats');
 const { getMatchPoints, getMatchDecision, getWinnerSide } = require('./matchDecision');
 const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, isVisibleFriendlyMatch, ensureFriendlyLeagueEnabled } = require('./matchType');
 const { getFriendlyMatchTip, getFriendlyMatchTipPoints } = require('./friendlyMatchTips');
+const { resolveDefaultLeague } = require('./upcomingDefaultLeague');
 const { hasVerifiedEmail, isEmailVerificationExempt } = require('./accountSecurity');
 const { isEmailRequired } = require('./emailRequirement');
 
@@ -1149,9 +1150,19 @@ async function prepareDashboardData(req, isHistory = false, isImageExporter = fa
         defaultLeagueForSeason = settingsData?.defaultLeague?.[selectedSeason];
     } catch (e) {}
 
-    const selectedLiga = escapeHtml(req.query.liga && uniqueLeagues.includes(req.query.liga)
+    const resolvedDefaultLeague = resolveDefaultLeague(
+        defaultLeagueForSeason,
+        allowedLeagues,
+        matches,
+        { season: selectedSeason }
+    );
+    const selectedLigaValue = req.query.liga && uniqueLeagues.includes(req.query.liga)
         ? req.query.liga
-        : (defaultLeagueForSeason && uniqueLeagues.includes(defaultLeagueForSeason) ? defaultLeagueForSeason : (uniqueLeagues[0] || "Neurčeno")));
+        : uniqueLeagues.includes(resolvedDefaultLeague)
+            ? resolvedDefaultLeague
+            : uniqueLeagues.find(league => league !== FRIENDLY_LEAGUE_NAME) || uniqueLeagues[0] || 'Neurčeno';
+    if (!req.query.liga && req.path === '/') req.resolvedDefaultLeague = selectedLigaValue;
+    const selectedLiga = escapeHtml(selectedLigaValue);
 
     const teamsInSelectedLiga = teams.filter(t =>
     t.liga && (

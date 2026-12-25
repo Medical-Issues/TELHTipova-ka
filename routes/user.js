@@ -16,6 +16,7 @@ const { buildTeamStatisticsOverview, buildTeamStatisticsDetail } = require('../u
 const { formatMatchScore, getMatchDecisionLabel, serializePlayedMatch } = require('../utils/matchDecision');
 const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, isVisibleFriendlyMatch } = require('../utils/matchType');
 const { getFriendlyMatchTip, getFriendlyMatchTipPoints, getFriendlyMatchTipScores, getFriendlyMatchTipLeaderboard } = require('../utils/friendlyMatchTips');
+const { resolveDefaultLeague } = require('../utils/upcomingDefaultLeague');
 const { getZoneProbabilityJob } = require('../utils/zoneProbabilityService');
 const {
     getLeagueBrandingImageFilename,
@@ -132,21 +133,28 @@ async function getTeamStatisticsContext(req) {
     const season = String((seasonParam || chosenSeason || '')).trim();
     if (!season || season.length > 100) return { error: 'Vyberte platnou sezónu a ligu.' };
 
-    const [allowedLeagues, settings] = await Promise.all([
+    const [allowedLeagues, settings, allSeasonMatches] = await Promise.all([
         getAllowedLeagues(season),
-        Settings.findAll()
+        Settings.findAll(),
+        Matches.findMany({ season })
     ]);
-    const defaultLeague = settings?.defaultLeague?.[season] || allowedLeagues[0] || '';
+    const defaultLeague = resolveDefaultLeague(
+        settings?.defaultLeague?.[season],
+        allowedLeagues,
+        allSeasonMatches,
+        { season }
+    );
     const liga = String((leagueParam || defaultLeague)).trim();
     if (!liga || liga.length > 100) return { error: 'Vyberte platnou sezónu a ligu.' };
 
-    const [allTeams, matches, leaguesData, bonusesBySeason, statusData] = await Promise.all([
+    const [allTeams, leaguesData, bonusesBySeason, statusData] = await Promise.all([
         Teams.findMany({ season, liga }),
-        Matches.findMany({ season, liga }),
         Leagues.findAll(),
         TeamBonuses.findAll(),
         LeagueStatus.findAll()
     ]);
+    const matches = (Array.isArray(allSeasonMatches) ? allSeasonMatches : [])
+        .filter(match => String(match?.liga) === liga);
     const leagueObj = (leaguesData?.[season]?.leagues || []).find(item => String(item?.name ?? item) === liga) || null;
     if (!allowedLeagues.includes(liga) && !leagueObj && !allTeams.length && !matches.length) {
         return { error: 'Vyberte platnou sezónu a ligu.' };
@@ -231,9 +239,11 @@ async function applyLeagueBrandingToContent(req, html, settingsData = null) {
             getAllowedLeagues(season)
         ]);
         const defaultLeague = settings?.defaultLeague?.[season];
-        league = defaultLeague && allowedLeagues.includes(defaultLeague)
+        league = req.resolvedDefaultLeague && allowedLeagues.includes(req.resolvedDefaultLeague)
+            ? req.resolvedDefaultLeague
+            : defaultLeague && allowedLeagues.includes(defaultLeague)
             ? defaultLeague
-            : (allowedLeagues[0] || '');
+            : (allowedLeagues.find(name => name !== FRIENDLY_LEAGUE_NAME) || allowedLeagues[0] || '');
     }
     if (!season || !league) return html;
 
