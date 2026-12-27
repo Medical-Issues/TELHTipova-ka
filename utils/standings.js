@@ -86,37 +86,76 @@ const STANDINGS_CRITERIA = [
 ];
 const STANDINGS_CRITERION_KEYS = new Set(STANDINGS_CRITERIA.map(criterion => criterion.key));
 
+function getDefaultStandingsCriteria(leagueObj, phase) {
+    if (phase === 'crossGroup') return DEFAULT_CROSS_GROUP_CRITERIA;
+    if (leagueObj.tiebreakerPriority === 'goalDiff') return LEGACY_GOAL_DIFFERENCE_CRITERIA;
+    if (phase === 'groupInProgress') return DEFAULT_GROUP_IN_PROGRESS_CRITERIA;
+    return DEFAULT_GROUP_CRITERIA;
+}
+
+function getStandingsCriteriaInfo(leagueObj = {}, phase = 'group') {
+    const standingsRules = leagueObj.standingsRules && typeof leagueObj.standingsRules === 'object'
+        ? leagueObj.standingsRules
+        : {};
+    const hasSpecificRules = Object.prototype.hasOwnProperty.call(standingsRules, phase);
+    const inheritedPhase = !hasSpecificRules &&
+        (phase === 'groupInProgress' || phase === 'groupFinal') &&
+        Object.prototype.hasOwnProperty.call(standingsRules, 'group')
+        ? 'group'
+        : phase;
+    const configuredRules = standingsRules[inheritedPhase];
+    const hasConfiguredRules = Object.prototype.hasOwnProperty.call(standingsRules, inheritedPhase);
+
+    if (hasConfiguredRules) {
+        const configuredCriteria = Array.isArray(configuredRules)
+            ? configuredRules
+            : Array.isArray(configuredRules?.criteria)
+                ? configuredRules.criteria
+                : null;
+        if (configuredCriteria) {
+            try {
+                return {
+                    criteria: normalizeStandingsCriteria(configuredCriteria, phase),
+                    usedFallback: false,
+                    fallbackReason: null,
+                    sourcePhase: inheritedPhase
+                };
+            } catch {
+                return {
+                    criteria: getDefaultStandingsCriteria(leagueObj, phase),
+                    usedFallback: true,
+                    fallbackReason: 'invalid',
+                    sourcePhase: null
+                };
+            }
+        }
+        return {
+            criteria: getDefaultStandingsCriteria(leagueObj, phase),
+            usedFallback: true,
+            fallbackReason: 'invalid',
+            sourcePhase: null
+        };
+    }
+
+    return {
+        criteria: getDefaultStandingsCriteria(leagueObj, phase),
+        usedFallback: true,
+        fallbackReason: 'missing',
+        sourcePhase: null
+    };
+}
+
 function getStandingsCriteria(leagueObj = {}, phase = 'group') {
-    const standingsRules = leagueObj.standingsRules || {};
-    const configuredRules = standingsRules[phase] ??
-        (phase === 'groupInProgress' ? standingsRules.group : undefined) ??
-        (phase === 'groupFinal' ? standingsRules.group : undefined);
-    let criteria;
-    if (Array.isArray(configuredRules)) {
-        criteria = configuredRules;
-    } else if (Array.isArray(configuredRules?.criteria)) {
-        criteria = configuredRules.criteria;
-    } else if (phase === 'crossGroup') {
-        criteria = DEFAULT_CROSS_GROUP_CRITERIA;
-    } else if (leagueObj.tiebreakerPriority === 'goalDiff') {
-        criteria = LEGACY_GOAL_DIFFERENCE_CRITERIA;
-    } else if (phase === 'groupInProgress') {
-        criteria = DEFAULT_GROUP_IN_PROGRESS_CRITERIA;
-    } else {
-        criteria = DEFAULT_GROUP_CRITERIA;
-    }
+    return getStandingsCriteriaInfo(leagueObj, phase).criteria;
+}
 
-    if (phase === 'groupInProgress' && !criteria.some(criterion =>
-        (typeof criterion === 'string' ? criterion : criterion?.type) === 'goalDifference'
-    )) {
-        criteria = [...criteria, 'goalDifference'];
-    }
-
-    const firstCriterion = typeof criteria[0] === 'string' ? criteria[0] : criteria[0]?.type;
-    if (firstCriterion !== 'points' && firstCriterion !== 'groupRank') {
-        throw new Error(`Standings rules for ${phase} must start with points or groupRank.`);
-    }
-    return criteria;
+function getStandingsCriterionDirection(criterion) {
+    const key = typeof criterion === 'string' ? criterion : criterion?.type;
+    if (key === 'manualTiebreaker') return 'Nižší kladná hodnota je lepší; 0 znamená bez hodnoty.';
+    if (key === 'directResult') return 'Vyšší vzájemný rozdíl skóre rozhoduje ve prospěch týmu.';
+    if (LOWER_IS_BETTER.has(key)) return 'Nižší hodnota je lepší.';
+    if (HIGHER_IS_BETTER.has(key)) return 'Vyšší hodnota je lepší.';
+    return 'Rozhodne výsledek vzájemného porovnání.';
 }
 
 function normalizeStandingsCriteria(criteria, phase) {
@@ -143,9 +182,6 @@ function normalizeStandingsCriteria(criteria, phase) {
         }
     } else if (firstCriterion !== 'points') {
         throw new Error(`Pravidla pro ${phase} musí začínat body.`);
-    }
-    if (phase === 'groupInProgress' && !normalized.includes('goalDifference')) {
-        normalized.push('goalDifference');
     }
     return normalized;
 }
@@ -397,8 +433,11 @@ function stableTeamSort(teams) {
 
 module.exports = {
     DEFAULT_GROUP_CRITERIA,
+    DEFAULT_GROUP_IN_PROGRESS_CRITERIA,
     STANDINGS_CRITERIA,
     getStandingsCriteria,
+    getStandingsCriteriaInfo,
+    getStandingsCriterionDirection,
     normalizeStandingsCriteria,
     copyStandingsRules,
     rankTeams

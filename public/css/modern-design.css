@@ -2705,6 +2705,51 @@ main[data-league-branding="true"] .history-btn.active {
     flex-wrap: wrap;
 }
 
+.standings-rules-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 12px 0 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: linear-gradient(110deg, color-mix(in srgb, var(--primary) 7%, var(--bg-surface)), var(--bg-surface));
+    color: var(--text-muted);
+    font-size: 11px;
+}
+
+.standings-rules-button {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 36px;
+    padding: 7px 12px;
+    border: 1px solid color-mix(in srgb, var(--primary) 36%, var(--border-subtle));
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--primary) 13%, var(--bg-card));
+    color: var(--text-main);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+
+.standings-rules-button:hover {
+    transform: translateY(-1px);
+    border-color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 22%, var(--bg-card));
+}
+
+.standings-rules-button:focus-visible,
+.standings-rules-close:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 3px;
+}
+
 /* =========================================================
    TABLES & STANDINGS (MODERN UI)
    ========================================================= */
@@ -7120,6 +7165,229 @@ td.vs {
 .team-stats-dialog::backdrop {
     background: rgba(3, 5, 10, 0.78);
     backdrop-filter: blur(6px);
+}
+
+.standings-rules-dialog {
+    width: min(760px, calc(100vw - 32px));
+    max-width: 760px;
+    max-height: min(88vh, 900px);
+    box-sizing: border-box;
+    margin: auto;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border-subtle));
+    border-radius: 20px;
+    background: radial-gradient(ellipse at 10% 0, color-mix(in srgb, var(--primary) 9%, transparent), transparent 42%), var(--bg-surface);
+    color: var(--text-main);
+    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+    overscroll-behavior: contain;
+}
+
+.standings-rules-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.standings-rules-dialog::backdrop {
+    background: rgba(3, 5, 10, 0.78);
+    backdrop-filter: blur(6px);
+}
+
+.standings-rules-dialog-header {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 20px 24px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: linear-gradient(110deg, color-mix(in srgb, var(--primary) 13%, var(--bg-surface)), var(--bg-surface) 70%);
+}
+
+.standings-rules-dialog-header h2 {
+    margin: 3px 0 0;
+    font-size: clamp(20px, 3vw, 27px);
+    letter-spacing: -0.025em;
+}
+
+.standings-rules-kicker {
+    margin: 0;
+    color: var(--text-dim);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+}
+
+.standings-rules-context {
+    margin: 5px 0 0;
+    color: var(--text-muted);
+    font-size: 12px;
+}
+
+.standings-rules-dialog-header form {
+    flex: 0 0 auto;
+}
+
+.standings-rules-close {
+    width: 38px;
+    height: 38px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 50%;
+    background: var(--bg-card);
+    color: var(--text-main);
+    font-size: 25px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.standings-rules-close:hover {
+    border-color: color-mix(in srgb, var(--primary) 55%, var(--border-subtle));
+    background: color-mix(in srgb, var(--primary) 14%, var(--bg-card));
+}
+
+.standings-rules-dialog-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    box-sizing: border-box;
+    padding: 18px 22px 22px;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+}
+
+.standings-rules-intro,
+.standings-rules-final-note {
+    margin: 0 0 14px;
+    color: var(--text-muted);
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+.standings-rule-phase {
+    margin: 0 0 14px;
+    padding: 14px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 14px;
+    background: linear-gradient(145deg, color-mix(in srgb, var(--bg-card) 78%, transparent), var(--bg-card));
+}
+
+.standings-rule-phase:last-child {
+    margin-bottom: 16px;
+}
+
+.standings-rule-phase-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.standings-rule-phase-header h3 {
+    margin: 0;
+    font-size: 14px;
+}
+
+.standings-rule-active {
+    flex: 0 0 auto;
+    padding: 4px 8px;
+    border: 1px solid color-mix(in srgb, var(--accent-green) 38%, transparent);
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--accent-green) 12%, transparent);
+    color: var(--accent-green);
+    font-size: 10px;
+    font-weight: 800;
+}
+
+.standings-rule-source {
+    margin: 5px 0 10px;
+    color: var(--text-dim);
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+.standings-rule-list {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: standings-rule;
+}
+
+.standings-rule-item {
+    display: grid;
+    grid-template-columns: 25px minmax(0, 1fr);
+    align-items: start;
+    gap: 3px 9px;
+    padding: 8px 9px;
+    border: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--bg-surface) 72%, transparent);
+}
+
+.standings-rule-priority {
+    display: grid;
+    width: 23px;
+    height: 23px;
+    place-items: center;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--primary) 16%, var(--bg-card));
+    color: var(--primary);
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    font-weight: 800;
+}
+
+.standings-rule-copy {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+
+.standings-rule-copy strong {
+    font-size: 12px;
+}
+
+.standings-rule-copy span,
+.standings-rule-direction {
+    color: var(--text-dim);
+    font-size: 10px;
+    line-height: 1.45;
+}
+
+.standings-rule-direction {
+    grid-column: 2;
+    color: var(--text-muted);
+}
+
+.standings-rules-final-note {
+    margin: 0;
+    padding: 11px 12px;
+    border-left: 3px solid var(--primary);
+    border-radius: 0 9px 9px 0;
+    background: color-mix(in srgb, var(--primary) 7%, var(--bg-card));
+}
+
+@media (max-width: 560px) {
+    .standings-rules-toolbar {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .standings-rules-button {
+        width: 100%;
+    }
+
+    .standings-rules-dialog-header {
+        padding: 17px 18px;
+    }
+
+    .standings-rules-dialog-body {
+        padding: 15px 14px 18px;
+    }
+
+    .standings-rule-phase {
+        padding: 11px;
+    }
 }
 
 .team-stats-dialog-header {

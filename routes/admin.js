@@ -5001,9 +5001,7 @@ router.get('/standings', requireAdmin, async (req, res) => {
         return `
           <fieldset class="section-card" style="padding:18px; margin:18px 0;">
             <legend><strong>${title}</strong></legend>
-            <p>${phase === 'groupInProgress'
-                ? 'Zadej pořadí kritérií. Prázdné pole znamená, že se kritérium přeskočí; celkový rozdíl skóre se ale vždy použije jako poslední rozhodnutí, pokud ho nezařadíš jinam. Menší číslo má vyšší prioritu.'
-                : 'Zadej pořadí kritérií. Prázdné pole znamená, že se kritérium nepoužije. Menší číslo má vyšší prioritu.'}</p>
+            <p>Zadej pořadí kritérií. Prázdné pole znamená, že se kritérium nepoužije. Menší číslo má vyšší prioritu.</p>
             <div style="display:grid; grid-template-columns:minmax(220px, 1fr) 100px; gap:8px; align-items:center;">
               ${allowedCriteria.map(criterion => {
                   const fixed = phase !== 'crossGroup' && criterion.key === 'points';

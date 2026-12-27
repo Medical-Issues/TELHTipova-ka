@@ -11,7 +11,13 @@ const {
     getClinchRankPresentation
 } = require('./clinchStatus');
 const { requestZoneProbabilityCalculation } = require('./zoneProbabilityService');
-const { getStandingsCriteria, rankTeams } = require('./standings');
+const {
+    STANDINGS_CRITERIA,
+    getStandingsCriteria,
+    getStandingsCriteriaInfo,
+    getStandingsCriterionDirection,
+    rankTeams
+} = require('./standings');
 const { calculateTeamMatchStats, mergeCalculatedTeamStats } = require('./teamMatchStats');
 const { getMatchPoints, getMatchDecision, getWinnerSide } = require('./matchDecision');
 const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, isVisibleFriendlyMatch, ensureFriendlyLeagueEnabled } = require('./matchType');
@@ -1844,7 +1850,75 @@ async function generateLeftPanel(data, isHistory = false) {
     })[character]);
     const showZoneProbabilityView = tableMode === 'regular' && !isRegularSeasonFinished &&
         (Number(leagueObj?.quarterfinal) > 0 || Number(leagueObj?.playin) > 0);
+    const standingsRulesLeagueName = leagueObj?.name || selectedLiga;
     let probabilityGroupsHtml = '';
+    const standingsRulePhases = [
+        {
+            phase: 'groupInProgress',
+            title: 'Průběžné pořadí skupiny',
+            active: !isRegularSeasonFinished
+        },
+        {
+            phase: 'group',
+            title: 'Konečné pořadí skupiny',
+            active: isRegularSeasonFinished
+        },
+        ...(leagueObj?.crossGroupTable ? [{
+            phase: 'crossGroup',
+            title: 'Křížové pořadí',
+            active: true
+        }] : [])
+    ];
+    const standingsRulesSectionsHtml = standingsRulePhases.map(({ phase, title, active }) => {
+        const info = getStandingsCriteriaInfo(leagueObj || {}, phase);
+        const sourceNote = info.usedFallback
+            ? `Používá se nouzové výchozí pořadí (${info.fallbackReason === 'invalid' ? 'uložená pravidla jsou neplatná' : 'pravidla nejsou nastavena'}).`
+            : info.sourcePhase !== phase
+                ? 'Samostatná pravidla pro tuto část nejsou uložena; použita jsou pravidla konečného pořadí skupiny.'
+                : 'Načteno z nastavení této ligy.';
+        const criteriaHtml = info.criteria.map((criterion, index) => {
+            const definition = STANDINGS_CRITERIA.find(item => item.key === criterion);
+            if (!definition) return '';
+            return `<li class="standings-rule-item">
+                <span class="standings-rule-priority">${index + 1}</span>
+                <div class="standings-rule-copy">
+                    <strong>${escapeHtmlAttribute(definition.label)}</strong>
+                    <span>${escapeHtmlAttribute(definition.description)}</span>
+                </div>
+                <span class="standings-rule-direction">${escapeHtmlAttribute(getStandingsCriterionDirection(criterion))}</span>
+            </li>`;
+        }).join('');
+        return `<section class="standings-rule-phase">
+            <header class="standings-rule-phase-header">
+                <h3>${escapeHtmlAttribute(title)}</h3>
+                ${active ? '<span class="standings-rule-active">Používá se nyní</span>' : ''}
+            </header>
+            <p class="standings-rule-source">${escapeHtmlAttribute(sourceNote)}</p>
+            <ol class="standings-rule-list">${criteriaHtml}</ol>
+        </section>`;
+    }).join('');
+    const standingsRulesDialogHtml = selectedLiga === FRIENDLY_LEAGUE_NAME ? '' : `
+        <div class="standings-rules-toolbar">
+            <span>Pořadí tabulky se řídí pravidly této ligy.</span>
+            <button type="button" class="standings-rules-button" onclick="document.getElementById('standings-rules-dialog').showModal()">
+                <span aria-hidden="true">☷</span> Pravidla řazení
+            </button>
+        </div>
+        <dialog class="standings-rules-dialog" id="standings-rules-dialog" aria-labelledby="standings-rules-title">
+            <div class="standings-rules-dialog-header">
+                <div>
+                    <p class="standings-rules-kicker">TRANSPARENTNÍ ŘAZENÍ</p>
+                    <h2 id="standings-rules-title">Pravidla pořadí</h2>
+                    <p class="standings-rules-context">${escapeHtmlAttribute(standingsRulesLeagueName)} · sezóna ${escapeHtmlAttribute(selectedSeason)}</p>
+                </div>
+                <form method="dialog"><button type="submit" class="standings-rules-close" aria-label="Zavřít pravidla řazení">×</button></form>
+            </div>
+            <div class="standings-rules-dialog-body">
+                <p class="standings-rules-intro">Kritéria se vyhodnocují shora dolů. Další pravidlo rozhoduje jen při shodě podle předchozích.</p>
+                <div class="standings-rules-phases">${standingsRulesSectionsHtml}</div>
+                <p class="standings-rules-final-note"><strong>Úplná shoda:</strong> pokud zůstanou týmy nerozhodné i po posledním nastaveném kritériu, použije se stabilní abecední řazení podle názvu týmu.</p>
+            </div>
+        </dialog>`;
 
     let html = `
     <section class="stats-container">
@@ -1860,6 +1934,7 @@ async function generateLeftPanel(data, isHistory = false) {
            Playoff
         </a>
     </div>
+    ${standingsRulesDialogHtml}
 
     <div id="regularTable" data-zone-probability-table data-quarterfinal="${Number(leagueObj?.quarterfinal) || 0}" data-playin="${Number(leagueObj?.playin) || 0}" data-relegation="${Number(leagueObj?.relegation) || 0}" style="display:${tableMode === 'regular' ? 'block' : 'none'};">
         ${showZoneProbabilityView ? `

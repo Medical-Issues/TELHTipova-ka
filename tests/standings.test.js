@@ -2,7 +2,10 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const {
+    DEFAULT_GROUP_IN_PROGRESS_CRITERIA,
     getStandingsCriteria,
+    getStandingsCriteriaInfo,
+    getStandingsCriterionDirection,
     normalizeStandingsCriteria,
     copyStandingsRules,
     rankTeams
@@ -119,8 +122,14 @@ test('supports phase-specific rule lists and preserves the legacy default', () =
         getStandingsCriteria({
             standingsRules: { group: ['points', 'headToHeadPoints'] }
         }, 'groupInProgress'),
-        ['points', 'headToHeadPoints', 'goalDifference']
+        ['points', 'headToHeadPoints']
     );
+    const inheritedRules = getStandingsCriteriaInfo({
+        standingsRules: { group: ['points', 'goalsFor'] }
+    }, 'groupInProgress');
+    assert.deepEqual(inheritedRules.criteria, ['points', 'goalsFor']);
+    assert.equal(inheritedRules.sourcePhase, 'group');
+    assert.equal(inheritedRules.usedFallback, false);
     assert.ok(getStandingsCriteria({ tiebreakerPriority: 'goalDiff' }).includes('goalDifference'));
     assert.ok(getStandingsCriteria({}).includes('headToHeadPoints'));
 });
@@ -178,27 +187,61 @@ test('applies saved in-progress criteria to teams tied on zero points', () => {
     );
 });
 
-test('uses overall goal difference as a final live-table fallback when saved rules omit it', () => {
+test('uses saved live-table criteria exactly, including their configured priority over seeding', () => {
     const league = {
         standingsRules: {
-            groupInProgress: ['points', 'manualTiebreaker']
+            groupInProgress: [
+                'points',
+                'headToHeadPoints',
+                'headToHeadGoalDifference',
+                'headToHeadGoalsFor',
+                'directResult',
+                'seeding'
+            ]
         }
     };
     const teams = [
-        { ...team(2, { points: 0, tiebreaker: 0, gf: 5, ga: 8 }), name: 'Německo' },
-        { ...team(1, { points: 0, tiebreaker: 0, gf: 0, ga: 0 }), name: 'Slovensko' },
-        { ...team(3, { points: 0, tiebreaker: 0, gf: 2, ga: 5 }), name: 'Švédsko' }
+        team(1, { points: 3, seeding: 2, gf: 3, ga: 0 }),
+        team(2, { points: 3, seeding: 1, gf: 0, ga: 3 }),
+        team(3, { points: 0, seeding: 1, gf: 0, ga: 4 }),
+        team(4, { points: 0, seeding: 2, gf: 0, ga: 0 })
     ];
     const criteria = getStandingsCriteria(league, 'groupInProgress');
 
-    assert.deepEqual(criteria, ['points', 'manualTiebreaker', 'goalDifference']);
+    assert.deepEqual(criteria, league.standingsRules.groupInProgress);
     assert.deepEqual(
         rankTeams(teams, { season: 'season', criteria }).map(entry => entry.id),
-        [1, 2, 3]
+        [2, 1, 3, 4]
     );
     assert.deepEqual(
-        normalizeStandingsCriteria(['points', 'manualTiebreaker'], 'groupInProgress'),
-        ['points', 'manualTiebreaker', 'goalDifference']
+        normalizeStandingsCriteria(['points', 'seeding'], 'groupInProgress'),
+        ['points', 'seeding']
+    );
+});
+
+test('falls back to safe defaults only when the saved rules are unavailable or invalid', () => {
+    const invalidRules = getStandingsCriteriaInfo({
+        standingsRules: { groupInProgress: ['points', 'not-a-criterion'] }
+    }, 'groupInProgress');
+    const missingRules = getStandingsCriteriaInfo({}, 'groupInProgress');
+
+    assert.deepEqual(invalidRules.criteria, DEFAULT_GROUP_IN_PROGRESS_CRITERIA);
+    assert.equal(invalidRules.usedFallback, true);
+    assert.equal(invalidRules.fallbackReason, 'invalid');
+    assert.deepEqual(missingRules.criteria, DEFAULT_GROUP_IN_PROGRESS_CRITERIA);
+    assert.equal(missingRules.usedFallback, true);
+    assert.equal(missingRules.fallbackReason, 'missing');
+});
+
+test('describes the direction used for configured standings criteria', () => {
+    assert.equal(getStandingsCriterionDirection('seeding'), 'Nižší hodnota je lepší.');
+    assert.equal(
+        getStandingsCriterionDirection('manualTiebreaker'),
+        'Nižší kladná hodnota je lepší; 0 znamená bez hodnoty.'
+    );
+    assert.equal(
+        getStandingsCriterionDirection('directResult'),
+        'Vyšší vzájemný rozdíl skóre rozhoduje ve prospěch týmu.'
     );
 });
 
