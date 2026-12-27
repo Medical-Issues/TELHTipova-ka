@@ -51,6 +51,85 @@ test('applies criteria in order and recalculates the mini-table for the remainin
     assert.deepEqual(ranked.map(entry => entry.id), [1, 4, 2, 3]);
 });
 
+test('breaks a remaining group tie by record against the best placed team outside the mini-table', () => {
+    const teams = [
+        team(1, { points: 10, seeding: 2 }),
+        team(2, { points: 10, seeding: 1 }),
+        team(3, { points: 15 }),
+        team(4, { points: 12 })
+    ];
+    const matches = [
+        match(1, 3, 2, 1),
+        match(2, 3, 1, 2),
+        match(1, 4, 0, 1),
+        match(2, 4, 4, 0)
+    ];
+
+    const ranked = rankTeams(teams, {
+        season: 'season',
+        liga: 'league',
+        matches,
+        criteria: [
+            'points',
+            'headToHeadPoints',
+            'headToHeadGoalDifference',
+            'headToHeadGoalsFor',
+            'bestOutsideRecord',
+            'secondBestOutsideRecord',
+            'seeding'
+        ]
+    });
+
+    assert.deepEqual(ranked.map(entry => entry.id), [3, 4, 1, 2]);
+});
+
+test('uses the second best placed outside team when records against the best one are level', () => {
+    const teams = [
+        team(1, { points: 10 }),
+        team(2, { points: 10 }),
+        team(3, { points: 15 }),
+        team(4, { points: 12 })
+    ];
+    const matches = [
+        match(1, 3, 2, 1),
+        match(2, 3, 2, 1),
+        match(1, 4, 0, 1),
+        match(2, 4, 4, 0)
+    ];
+
+    const ranked = rankTeams(teams, {
+        season: 'season',
+        liga: 'league',
+        matches,
+        criteria: ['points', 'bestOutsideRecord', 'secondBestOutsideRecord']
+    });
+
+    assert.deepEqual(ranked.map(entry => entry.id), [3, 4, 2, 1]);
+});
+
+test('uses goals scored after outside records tie on points and goal difference', () => {
+    const teams = [
+        team(1, { points: 10 }),
+        team(2, { points: 10 }),
+        team(3, { points: 15 })
+    ];
+    const matches = [
+        match(1, 3, 2, 1),
+        match(1, 3, 1, 2),
+        match(2, 3, 3, 2),
+        match(2, 3, 2, 3)
+    ];
+
+    const ranked = rankTeams(teams, {
+        season: 'season',
+        liga: 'league',
+        matches,
+        criteria: ['points', 'bestOutsideRecord']
+    });
+
+    assert.deepEqual(ranked.map(entry => entry.id), [3, 2, 1]);
+});
+
 test('excludes friendly results from head-to-head tie-breaks', () => {
     const teams = [
         team(2, { points: 10, tiebreaker: 0 }),
@@ -243,6 +322,10 @@ test('describes the direction used for configured standings criteria', () => {
         getStandingsCriterionDirection('directResult'),
         'Vyšší vzájemný rozdíl skóre rozhoduje ve prospěch týmu.'
     );
+    assert.equal(
+        getStandingsCriterionDirection('bestOutsideRecord'),
+        'Porovnávají se body, rozdíl skóre a vstřelené góly; vyšší bilance je lepší.'
+    );
 });
 
 test('supports group rank as the leading cross-group criterion', () => {
@@ -327,6 +410,14 @@ test('validates configurable criteria and required leading rules', () => {
             'crossGroup'
         ),
         ['groupRank', 'points', 'goalDifference']
+    );
+    assert.deepEqual(
+        normalizeStandingsCriteria(['points', 'bestOutsideRecord', 'secondBestOutsideRecord'], 'group'),
+        ['points', 'bestOutsideRecord', 'secondBestOutsideRecord']
+    );
+    assert.throws(
+        () => normalizeStandingsCriteria(['points', 'bestOutsideRecord'], 'crossGroup'),
+        /pouze pro pořadí ve skupině/
     );
     assert.throws(
         () => normalizeStandingsCriteria(['goalDifference', 'points'], 'group'),

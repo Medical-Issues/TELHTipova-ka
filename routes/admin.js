@@ -5015,7 +5015,7 @@ router.get('/standings', requireAdmin, async (req, res) => {
           </fieldset>`;
     };
     const groupCriteria = STANDINGS_CRITERIA.filter(criterion => criterion.key !== 'groupRank');
-    const crossGroupCriteria = STANDINGS_CRITERIA;
+    const crossGroupCriteria = STANDINGS_CRITERIA.filter(criterion => !criterion.groupOnly);
     const hasSeedingRule = ['group', 'groupInProgress', 'crossGroup'].some(phase =>
         criteriaFor(phase).includes('seeding')
     );
@@ -5053,6 +5053,7 @@ router.get('/standings', requireAdmin, async (req, res) => {
         <input type="hidden" name="season" value="${escapeStandingsAdminHtml(season)}">
         <input type="hidden" name="liga" value="${escapeStandingsAdminHtml(leagueName)}">
         <p>Právě ${hasSeedingRule ? 'je' : 'není'} v některém pořadí aktivní seeding. Nižší nasazení je lepší; nevyplněné hodnoty se řadí za zadané. Při aktivním seedu musí být zadaná čísla jedinečná.</p>
+        <p><strong>Bilance mimo minitabulku:</strong> při přetrvávající shodě porovnává body, rozdíl skóre a vstřelené góly v zápasech proti nejlépe umístěnému týmu mimo nerozhodnou skupinu; další kritérium obdobně použije druhého nejlépe umístěného soupeře.</p>
         ${criterionEditor('group', 'Konečné pořadí skupiny (také clinch)', groupCriteria)}
         ${criterionEditor('groupInProgress', 'Průběžné pořadí skupiny', groupCriteria)}
         ${criterionEditor('crossGroup', 'Křížové pořadí', crossGroupCriteria)}
@@ -5122,7 +5123,7 @@ router.post('/standings', express.urlencoded({ extended: true }), requireAdmin, 
     for (const [phase, criteria] of [
         ['group', STANDINGS_CRITERIA.filter(item => item.key !== 'groupRank')],
         ['groupInProgress', STANDINGS_CRITERIA.filter(item => item.key !== 'groupRank')],
-        ['crossGroup', STANDINGS_CRITERIA]
+        ['crossGroup', STANDINGS_CRITERIA.filter(item => !item.groupOnly)]
     ]) {
         const positions = [];
         for (const { key } of criteria) {

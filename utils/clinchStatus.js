@@ -157,6 +157,10 @@ function compareScenarioTeams(
             case 'headToHeadPoints':
                 return groupIds.reduce((sum, opponent) =>
                     sum + (scenarioH2H.get(id)?.get(opponent) || 0), 0);
+            case 'bestOutsideRecord':
+            case 'secondBestOutsideRecord':
+                // Future goal records and the final rank of outside opponents are not simulated here.
+                return null;
             case 'headToHeadGoalDifference':
             case 'headToHeadGoalsFor': {
                 const hasFutureMeeting = futureMatches.some(match =>

@@ -54,6 +54,11 @@ const HIGHER_IS_BETTER = new Set([
     'wins'
 ]);
 
+const OUTSIDE_RECORD_CRITERIA = new Set([
+    'bestOutsideRecord',
+    'secondBestOutsideRecord'
+]);
+
 const LOWER_IS_BETTER = new Set([
     'manualTiebreaker',
     'penaltyMinutes',
@@ -70,6 +75,8 @@ const STANDINGS_CRITERIA = [
     { key: 'headToHeadPoints', label: 'Vzájemné body', description: 'Body získané ve vzájemných zápasech právě nerozhodných týmů.' },
     { key: 'headToHeadGoalDifference', label: 'Vzájemný rozdíl skóre', description: 'Rozdíl gólů ve vzájemných zápasech nerozhodných týmů.' },
     { key: 'headToHeadGoalsFor', label: 'Vzájemné vstřelené góly', description: 'Góly vstřelené ve vzájemných zápasech nerozhodných týmů.' },
+    { key: 'bestOutsideRecord', label: 'Bilance proti nejlépe umístěnému týmu mimo minitabulku', description: 'Porovná body, rozdíl skóre a vstřelené góly ve vzájemných zápasech s nejvýše umístěným týmem mimo minitabulku.', groupOnly: true },
+    { key: 'secondBestOutsideRecord', label: 'Bilance proti druhému nejlépe umístěnému týmu mimo minitabulku', description: 'Při další shodě porovná body, rozdíl skóre a vstřelené góly ve vzájemných zápasech s druhým nejvýše umístěným týmem mimo minitabulku.', groupOnly: true },
     { key: 'directResult', label: 'Přímý výsledek', description: 'Vzájemný rozdíl skóre; používá se při shodě dvou týmů.' },
     { key: 'goalDifference', label: 'Celkový rozdíl skóre', description: 'Celkový rozdíl vstřelených a obdržených gólů.' },
     { key: 'goalsFor', label: 'Celkový počet vstřelených gólů', description: 'Počet gólů vstřelených v soutěži.' },
@@ -153,6 +160,7 @@ function getStandingsCriterionDirection(criterion) {
     const key = typeof criterion === 'string' ? criterion : criterion?.type;
     if (key === 'manualTiebreaker') return 'Nižší kladná hodnota je lepší; 0 znamená bez hodnoty.';
     if (key === 'directResult') return 'Vyšší vzájemný rozdíl skóre rozhoduje ve prospěch týmu.';
+    if (OUTSIDE_RECORD_CRITERIA.has(key)) return 'Porovnávají se body, rozdíl skóre a vstřelené góly; vyšší bilance je lepší.';
     if (LOWER_IS_BETTER.has(key)) return 'Nižší hodnota je lepší.';
     if (HIGHER_IS_BETTER.has(key)) return 'Vyšší hodnota je lepší.';
     return 'Rozhodne výsledek vzájemného porovnání.';
@@ -174,6 +182,9 @@ function normalizeStandingsCriteria(criteria, phase) {
     }
     if (normalized.includes('groupRank') && phase !== 'crossGroup') {
         throw new Error('Pořadí ve skupině lze použít pouze pro křížovou tabulku.');
+    }
+    if (phase === 'crossGroup' && normalized.some(criterion => OUTSIDE_RECORD_CRITERIA.has(criterion))) {
+        throw new Error('Bilance proti týmům mimo minitabulku lze použít pouze pro pořadí ve skupině.');
     }
     const firstCriterion = normalized[0];
     if (phase === 'crossGroup') {
@@ -218,6 +229,72 @@ function compareManualTiebreakers(teamValue, opponentValue) {
     return first < second ? -1 : 1;
 }
 
+function getCriterionKey(criterion) {
+    return typeof criterion === 'string' ? criterion : criterion?.type;
+}
+
+function getOutsideOpponentTeam(criterion, tiedTeams, context) {
+    const tiedIds = new Set(tiedTeams.map(getTeamId));
+    const outsideTeams = (context.allTeams || []).filter(team => !tiedIds.has(getTeamId(team)));
+    const index = criterion === 'bestOutsideRecord' ? 0 : 1;
+    if (outsideTeams.length <= index) return null;
+
+    const outsideCriteria = (context.criteria || [])
+        .map(getCriterionKey)
+        .filter(key => key && !OUTSIDE_RECORD_CRITERIA.has(key));
+    if (!outsideCriteria.length || !['points', 'groupRank'].includes(outsideCriteria[0])) {
+        outsideCriteria.unshift('points');
+    }
+    const rankedOutsideTeams = rankTeams(outsideTeams, {
+        season: context.season,
+        matches: context.matches,
+        liga: context.liga,
+        scores: context.scores,
+        criteria: outsideCriteria
+    });
+    return rankedOutsideTeams[index] || null;
+}
+
+function getRecordAgainstOpponent(teamId, opponentId, context) {
+    const record = { points: 0, goalDifference: 0, goalsFor: 0 };
+    if (opponentId == null) return [0, 0, 0];
+
+    for (const match of context.matches || []) {
+        if (match.result == null ||
+            match.isPlayoff ||
+            isFriendlyMatch(match) ||
+            (match.season != null && match.season !== context.season) ||
+            (match.liga != null && context.liga != null && match.liga !== context.liga)) {
+            continue;
+        }
+        const homeId = Number(match.homeTeamId);
+        const awayId = Number(match.awayTeamId);
+        const isHome = homeId === teamId && awayId === opponentId;
+        if (!isHome && !(awayId === teamId && homeId === opponentId)) continue;
+
+        const homeGoals = Number(match.result?.scoreHome ?? match.scoreHome) || 0;
+        const awayGoals = Number(match.result?.scoreAway ?? match.scoreAway) || 0;
+        record.points += getPointsFromMatch(match, isHome);
+        record.goalDifference += isHome ? homeGoals - awayGoals : awayGoals - homeGoals;
+        record.goalsFor += isHome ? homeGoals : awayGoals;
+    }
+
+    return [record.points, record.goalDifference, record.goalsFor];
+}
+
+function compareCriterionValues(criterion, firstValue, secondValue) {
+    if (OUTSIDE_RECORD_CRITERIA.has(criterion)) {
+        for (let index = 0; index < Math.max(firstValue.length, secondValue.length); index++) {
+            const first = firstValue[index] || 0;
+            const second = secondValue[index] || 0;
+            if (first !== second) return second - first;
+        }
+        return 0;
+    }
+    if (firstValue === secondValue) return 0;
+    return LOWER_IS_BETTER.has(criterion) ? firstValue - secondValue : secondValue - firstValue;
+}
+
 function calculateCriterionValue(criterion, team, tiedTeams, context) {
     const { season, matches, scores } = context;
     const teamId = getTeamId(team);
@@ -227,6 +304,15 @@ function calculateCriterionValue(criterion, team, tiedTeams, context) {
     const goalsAgainst = Number(score.ga ?? stats.ga) || 0;
 
     switch (criterion) {
+        case 'bestOutsideRecord':
+        case 'secondBestOutsideRecord': {
+            const outsideOpponent = getOutsideOpponentTeam(criterion, tiedTeams, context);
+            return getRecordAgainstOpponent(
+                teamId,
+                outsideOpponent ? getTeamId(outsideOpponent) : null,
+                context
+            );
+        }
         case 'points':
             return Number(stats.points) || 0;
         case 'manualTiebreaker':
@@ -362,6 +448,7 @@ function rankTeams(teams, options = {}) {
             : configuredCriterion?.type;
         if (!criterion) throw new Error('Standings criteria must be strings or objects with a type.');
         if (!HIGHER_IS_BETTER.has(criterion) && !LOWER_IS_BETTER.has(criterion) &&
+            !OUTSIDE_RECORD_CRITERIA.has(criterion) &&
             criterion !== 'directResult') {
             throw new Error(`Unsupported standings criterion: ${criterion}`);
         }
@@ -379,7 +466,9 @@ function rankTeams(teams, options = {}) {
                     season,
                     matches,
                     liga,
-                    scores
+                    scores,
+                    allTeams: teams,
+                    criteria
                 })
             }));
             if (values.some(entry => entry.value === null)) {
@@ -392,17 +481,13 @@ function rankTeams(teams, options = {}) {
                     if (manualResult !== 0) return manualResult;
                     return 0; // Stejné hodnoty - rozhodne další kritérium
                 }
-                if (first.value !== second.value) {
-                    if (LOWER_IS_BETTER.has(criterion)) return first.value - second.value;
-                    return second.value - first.value;
-                }
-                return 0; // Stejné hodnoty - rozhodne další kritérium
+                return compareCriterionValues(criterion, first.value, second.value);
             });
 
             let currentGroup = [];
             let currentValue;
             for (const entry of values) {
-                if (currentGroup.length && entry.value !== currentValue) {
+                if (currentGroup.length && compareCriterionValues(criterion, entry.value, currentValue) !== 0) {
                     nextGroups.push(currentGroup);
                     currentGroup = [];
                 }

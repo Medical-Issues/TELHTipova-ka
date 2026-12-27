@@ -354,6 +354,41 @@ test('keeps clinch bounds conservative for configured criteria with unknown futu
     );
 });
 
+test('keeps clinch bounds conservative when outside-team records depend on future results', () => {
+    const teams = [
+        team(1, 3, { gf: 1, ga: 0, wins: 1, losses: 0 }),
+        team(2, 0, { gf: 0, ga: 1, wins: 0, losses: 1 })
+    ];
+    const matches = [
+        completedMatch(1, 2, 1, 0),
+        { season, liga: 'Test League', homeTeamId: 1, awayTeamId: 2 }
+    ];
+    const league = {
+        maxMatches: 2,
+        quarterfinal: 1,
+        playin: 2,
+        relegation: 0,
+        standingsRules: {
+            group: ['points', 'bestOutsideRecord', 'secondBestOutsideRecord', 'seeding']
+        }
+    };
+
+    const result = calculateClinchStatusesForGroup(
+        teams,
+        league,
+        season,
+        'cascade',
+        {},
+        matches,
+        'Test League'
+    );
+
+    assert.deepEqual(
+        result.map(item => [item._clinchStatus.minRank, item._clinchStatus.maxRank]),
+        [[1, 2], [1, 2]]
+    );
+});
+
 test('uses configured standings criteria in final clinch ranks', () => {
     const teams = [
         team(1, 3, { gf: 1, ga: 0, wins: 1, losses: 0 }),
