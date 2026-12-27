@@ -17,6 +17,7 @@ const { getMatchPoints, getMatchDecision, getWinnerSide } = require('./matchDeci
 const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, isVisibleFriendlyMatch, ensureFriendlyLeagueEnabled } = require('./matchType');
 const { getFriendlyMatchTip, getFriendlyMatchTipPoints } = require('./friendlyMatchTips');
 const { resolveDefaultLeague } = require('./upcomingDefaultLeague');
+const { filterActiveTeamsForSeason } = require('./seasonTeams');
 const { hasVerifiedEmail, isEmailVerificationExempt } = require('./accountSecurity');
 const { isEmailRequired } = require('./emailRequirement');
 
@@ -799,7 +800,7 @@ async function evaluateRegularSeasonTable(season, liga, groupKey = null, isForLe
     
     // 1. Načtení dat
     const matches = await Matches.findAll();
-    const teams = (await Teams.findAll()).filter(t => t.active && t.liga === liga);
+    const teams = filterActiveTeamsForSeason(await Teams.findAll(), season, liga);
     const users = await Users.findAll();
     const allSeasonData = await Leagues.findAll();
     const leagueObj = allSeasonData[season]?.leagues.find(l => l.name === liga) || {};
@@ -1112,13 +1113,7 @@ async function prepareDashboardData(req, isHistory = false, isImageExporter = fa
     
     // Filtrování týmy a zápasů pouze pro aktuální sezónu
     // Změněno: Zobrazíme AKTIVNÍ týmy POUZE z aktuální sezóny (týmy bez sezóny se nezobrazí)
-    const teams = allTeams.filter(t => {
-        // Hlavní podmínka: tým musí být aktivní A patřit do aktuální sezóny
-        const isActive = isHistory || t.active === true;
-        const isInSelectedSeason = t.season === selectedSeason;
-        
-        return isActive && isInSelectedSeason;
-    });
+    const teams = filterActiveTeamsForSeason(allTeams, selectedSeason);
     const matches = allMatches.filter(m => m.season === selectedSeason);
     
     const allowedLeagues = await getAllowedLeagues(selectedSeason);
