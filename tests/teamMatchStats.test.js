@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const { calculateTeamMatchStats } = require('../utils/teamMatchStats');
+const { calculateTeamMatchStats, mergeCalculatedTeamStats } = require('../utils/teamMatchStats');
 
 test('calculates REG, OT and SO wins and losses independently with league points', () => {
     const teams = [{ id: 1 }, { id: 2 }];
@@ -45,6 +45,30 @@ test('calculates REG, OT and SO wins and losses independently with league points
     assert.equal(stats['2'].regulationLosses, 1);
     assert.equal(stats['2'].overtimeWins, 1);
     assert.equal(stats['2'].shootoutLosses, 1);
+});
+
+test('preserves manual season values when calculated match stats are refreshed', () => {
+    const updated = mergeCalculatedTeamStats({
+        points: 99,
+        seeding: 4,
+        penaltyMinutes: 12,
+        tiebreaker: 2
+    }, {
+        points: 0,
+        gf: 0,
+        ga: 0,
+        matchesPlayed: 0
+    });
+
+    assert.deepEqual(updated, {
+        points: 0,
+        seeding: 4,
+        penaltyMinutes: 12,
+        tiebreaker: 2,
+        gf: 0,
+        ga: 0,
+        matchesPlayed: 0
+    });
 });
 
 test('excludes explicitly marked and legacy friendly matches from league standings statistics', () => {

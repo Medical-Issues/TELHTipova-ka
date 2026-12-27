@@ -146,4 +146,8 @@ function calculateTeamMatchStats(matches = [], teams = [], filters = {}) {
     return result;
 }
 
-module.exports = { calculateTeamMatchStats };
+function mergeCalculatedTeamStats(existingStats = {}, calculatedStats = {}) {
+    return { ...existingStats, ...calculatedStats };
+}
+
+module.exports = { calculateTeamMatchStats, mergeCalculatedTeamStats };

@@ -12,6 +12,17 @@ const DEFAULT_GROUP_CRITERIA = [
     'goalsFor'
 ];
 
+const DEFAULT_GROUP_IN_PROGRESS_CRITERIA = [
+    'points',
+    'headToHeadPoints',
+    'headToHeadGoalDifference',
+    'headToHeadGoalsFor',
+    'directResult',
+    'goalDifference',
+    'goalsFor',
+    'manualTiebreaker'
+];
+
 const LEGACY_GOAL_DIFFERENCE_CRITERIA = [
     'points',
     'manualTiebreaker',
@@ -89,8 +100,16 @@ function getStandingsCriteria(leagueObj = {}, phase = 'group') {
         criteria = DEFAULT_CROSS_GROUP_CRITERIA;
     } else if (leagueObj.tiebreakerPriority === 'goalDiff') {
         criteria = LEGACY_GOAL_DIFFERENCE_CRITERIA;
+    } else if (phase === 'groupInProgress') {
+        criteria = DEFAULT_GROUP_IN_PROGRESS_CRITERIA;
     } else {
         criteria = DEFAULT_GROUP_CRITERIA;
+    }
+
+    if (phase === 'groupInProgress' && !criteria.some(criterion =>
+        (typeof criterion === 'string' ? criterion : criterion?.type) === 'goalDifference'
+    )) {
+        criteria = [...criteria, 'goalDifference'];
     }
 
     const firstCriterion = typeof criteria[0] === 'string' ? criteria[0] : criteria[0]?.type;
@@ -124,6 +143,9 @@ function normalizeStandingsCriteria(criteria, phase) {
         }
     } else if (firstCriterion !== 'points') {
         throw new Error(`Pravidla pro ${phase} musí začínat body.`);
+    }
+    if (phase === 'groupInProgress' && !normalized.includes('goalDifference')) {
+        normalized.push('goalDifference');
     }
     return normalized;
 }

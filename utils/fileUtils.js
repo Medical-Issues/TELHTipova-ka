@@ -12,7 +12,7 @@ const {
 } = require('./clinchStatus');
 const { requestZoneProbabilityCalculation } = require('./zoneProbabilityService');
 const { getStandingsCriteria, rankTeams } = require('./standings');
-const { calculateTeamMatchStats } = require('./teamMatchStats');
+const { calculateTeamMatchStats, mergeCalculatedTeamStats } = require('./teamMatchStats');
 const { getMatchPoints, getMatchDecision, getWinnerSide } = require('./matchDecision');
 const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, isVisibleFriendlyMatch, ensureFriendlyLeagueEnabled } = require('./matchType');
 const { getFriendlyMatchTip, getFriendlyMatchTipPoints } = require('./friendlyMatchTips');
@@ -149,7 +149,7 @@ async function updateTeamsPoints(currentMatches) {
 
         for (const season of seasons) {
             const calculated = calculateTeamMatchStats(teamMatches, [team], { season, liga: team.liga })[String(team.id)];
-            team.stats[season] = {
+            team.stats[season] = mergeCalculatedTeamStats(team.stats[season], {
                 points: calculated.points,
                 matchesPlayed: calculated.matchesPlayed,
                 overallWins: calculated.overallWins,
@@ -169,7 +169,7 @@ async function updateTeamsPoints(currentMatches) {
                 overtimeSplitUnavailable: calculated.overtimeSplitUnavailable,
                 gf: calculated.gf,
                 ga: calculated.ga
-            };
+            });
         }
     }
 

@@ -119,10 +119,87 @@ test('supports phase-specific rule lists and preserves the legacy default', () =
         getStandingsCriteria({
             standingsRules: { group: ['points', 'headToHeadPoints'] }
         }, 'groupInProgress'),
-        ['points', 'headToHeadPoints']
+        ['points', 'headToHeadPoints', 'goalDifference']
     );
     assert.ok(getStandingsCriteria({ tiebreakerPriority: 'goalDiff' }).includes('goalDifference'));
     assert.ok(getStandingsCriteria({}).includes('headToHeadPoints'));
+});
+
+test('uses match results and goal difference before manual seeding in live group standings', () => {
+    const teams = [
+        team(1, { points: 3, tiebreaker: 1, gf: 5, ga: 2 }),
+        team(2, { points: 3, tiebreaker: 2, gf: 6, ga: 3 }),
+        team(3, { points: 0, tiebreaker: 3, gf: 3, ga: 6 }),
+        team(4, { points: 0, tiebreaker: 4, gf: 0, ga: 0 }),
+        team(5, { points: 0, tiebreaker: 5, gf: 2, ga: 5 })
+    ];
+
+    const ranked = rankTeams(teams, {
+        season: 'season',
+        liga: 'MSJ',
+        matches: [
+            match(1, 10, 5, 2),
+            match(2, 11, 6, 3),
+            match(12, 3, 6, 3),
+            match(13, 5, 5, 2)
+        ],
+        criteria: getStandingsCriteria({}, 'groupInProgress')
+    });
+
+    assert.deepEqual(ranked.map(entry => entry.id), [2, 1, 4, 3, 5]);
+});
+
+test('applies saved in-progress criteria to teams tied on zero points', () => {
+    const league = {
+        standingsRules: {
+            group: ['points', 'goalsFor', 'goalDifference'],
+            groupInProgress: ['points', 'goalDifference', 'goalsFor']
+        }
+    };
+    const teams = [
+        team(1, { points: 0, gf: 0, ga: 0 }),
+        team(2, { points: 0, gf: 5, ga: 8 }),
+        team(3, { points: 0, gf: 2, ga: 5 })
+    ];
+
+    assert.deepEqual(
+        rankTeams(teams, {
+            season: 'season',
+            criteria: getStandingsCriteria(league, 'groupInProgress')
+        }).map(entry => entry.id),
+        [1, 2, 3]
+    );
+    assert.deepEqual(
+        rankTeams(teams, {
+            season: 'season',
+            criteria: getStandingsCriteria(league, 'group')
+        }).map(entry => entry.id),
+        [2, 3, 1]
+    );
+});
+
+test('uses overall goal difference as a final live-table fallback when saved rules omit it', () => {
+    const league = {
+        standingsRules: {
+            groupInProgress: ['points', 'manualTiebreaker']
+        }
+    };
+    const teams = [
+        { ...team(2, { points: 0, tiebreaker: 0, gf: 5, ga: 8 }), name: 'Německo' },
+        { ...team(1, { points: 0, tiebreaker: 0, gf: 0, ga: 0 }), name: 'Slovensko' },
+        { ...team(3, { points: 0, tiebreaker: 0, gf: 2, ga: 5 }), name: 'Švédsko' }
+    ];
+    const criteria = getStandingsCriteria(league, 'groupInProgress');
+
+    assert.deepEqual(criteria, ['points', 'manualTiebreaker', 'goalDifference']);
+    assert.deepEqual(
+        rankTeams(teams, { season: 'season', criteria }).map(entry => entry.id),
+        [1, 2, 3]
+    );
+    assert.deepEqual(
+        normalizeStandingsCriteria(['points', 'manualTiebreaker'], 'groupInProgress'),
+        ['points', 'manualTiebreaker', 'goalDifference']
+    );
 });
 
 test('supports group rank as the leading cross-group criterion', () => {
