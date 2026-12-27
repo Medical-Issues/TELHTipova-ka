@@ -727,7 +727,7 @@ router.get("/table-tip", requireLogin, async (req, res) => {
             <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
             <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
 <title>Tipování tabulky – Tipovačka</title>
-<link rel="stylesheet" href="/css/modern-design.css?v=christmas-theme-20261222" />
+<link rel="stylesheet" href="/css/modern-design.css?v=wide-screen-20261227" />
 <script src="/js/version-notification.js"></script>
 <link rel="icon" href="/images/logo.png">
 </head>
@@ -1526,7 +1526,7 @@ router.get('/', requireLogin, async (req, res) => {
             <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
             <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
 <title>Tipovačka</title>
-<link rel="stylesheet" href="/css/modern-design.css?v=christmas-theme-20261222" />
+<link rel="stylesheet" href="/css/modern-design.css?v=wide-screen-20261227" />
 <script src="/js/version-notification.js"></script>
 <script src="/js/match-tips.js?v=h2h-winner-20261129"></script>
 <link rel="icon" href="/images/logo.png">
@@ -6765,7 +6765,7 @@ router.get('/faq', requireLogin, async (req, res) => {
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
 <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
 <title>FAQ – Tipovačka</title>
-<link rel="stylesheet" href="/css/modern-design.css?v=christmas-theme-20261222" />
+<link rel="stylesheet" href="/css/modern-design.css?v=wide-screen-20261227" />
 <script src="/js/version-notification.js"></script>
 <link rel="icon" href="/images/logo.png">
 <style>
@@ -6940,7 +6940,7 @@ router.get('/calendar', requireLogin, async (req, res) => {
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
 <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
 <title>Kalendář – Tipovačka</title>
-<link rel="stylesheet" href="/css/modern-design.css?v=christmas-theme-20261222" />
+<link rel="stylesheet" href="/css/modern-design.css?v=wide-screen-20261227" />
 <script src="/js/version-notification.js"></script>
 <script src="/js/match-tips.js?v=h2h-winner-20261129"></script>
 <link rel="icon" href="/images/logo.png">

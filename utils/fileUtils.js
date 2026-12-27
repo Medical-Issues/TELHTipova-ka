@@ -1934,7 +1934,6 @@ async function generateLeftPanel(data, isHistory = false) {
            Playoff
         </a>
     </div>
-    ${standingsRulesDialogHtml}
 
     <div id="regularTable" data-zone-probability-table data-quarterfinal="${Number(leagueObj?.quarterfinal) || 0}" data-playin="${Number(leagueObj?.playin) || 0}" data-relegation="${Number(leagueObj?.relegation) || 0}" style="display:${tableMode === 'regular' ? 'block' : 'none'};">
         ${showZoneProbabilityView ? `
@@ -1943,29 +1942,27 @@ async function generateLeftPanel(data, isHistory = false) {
             <button type="button" class="segmented-btn" data-standings-view-toggle="probabilities" aria-pressed="false">Pravděpodobnosti</button>
         </div>` : ''}
         <div data-standings-view-panel="table">
-        <div class="clinch-switch">
-            <span>Logika obarvování:</span>
-            <div class="clinch-mode-tabs segmented-tabs" role="group" aria-label="Logika obarvování">
-                <a href="?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}&mode=strict&tableMode=${tableMode}"
-                   class="segmented-btn ${clinchMode === 'strict' ? 'active' : ''}">
-                   Striktní (Jistá meta)
-                </a>
-                <a href="?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}&mode=cascade&tableMode=${tableMode}"
-                   class="segmented-btn ${clinchMode === 'cascade' ? 'active' : ''}">
-                   Kaskádová (Minimální meta)
-                </a>
-            </div>
-        </div>
         <div class="team-stats-controls" data-team-stats-controls data-season="${escapeHtmlAttribute(selectedSeason)}" data-league="${escapeHtmlAttribute(selectedLiga)}">
             <div class="team-stats-scope" role="group" aria-label="Rozsah týmových statistik">
                 <button type="button" class="active" data-team-scope="all" aria-pressed="true">Celkem</button>
                 <button type="button" data-team-scope="home" aria-pressed="false">Doma</button>
                 <button type="button" data-team-scope="away" aria-pressed="false">Venku</button>
             </div>
-            <label class="team-stats-search">
-                <span class="sr-only">Hledat tým</span>
-                <input type="search" data-team-search placeholder="Hledat tým…" autocomplete="off">
-            </label>
+            <div class="clinch-switch">
+                <span>Obarvení:</span>
+                <div class="clinch-mode-tabs segmented-tabs" role="group" aria-label="Logika obarvování">
+                    <a href="?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}&mode=strict&tableMode=${tableMode}"
+                       class="segmented-btn ${clinchMode === 'strict' ? 'active' : ''}"
+                       aria-label="Striktní (jistá meta)" title="Striktní (jistá meta)">
+                       Striktní
+                    </a>
+                    <a href="?liga=${encodeURIComponent(selectedLiga)}&season=${encodeURIComponent(selectedSeason)}&mode=cascade&tableMode=${tableMode}"
+                       class="segmented-btn ${clinchMode === 'cascade' ? 'active' : ''}"
+                       aria-label="Kaskádová (minimální meta)" title="Kaskádová (minimální meta)">
+                       Kaskádová
+                    </a>
+                </div>
+            </div>
             <span class="team-stats-feedback" data-team-feedback aria-live="polite"></span>
         </div>
     `;
@@ -2381,6 +2378,8 @@ async function generateLeftPanel(data, isHistory = false) {
         </section>
         `;
     }
+
+    html += standingsRulesDialogHtml;
 
     // ==========================================
     // 5. STATISTIKY UŽIVATELŮ

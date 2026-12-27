@@ -6,7 +6,6 @@
 
     const tables = [...document.querySelectorAll('[data-team-stats-table]')];
     const feedback = root.querySelector('[data-team-feedback]');
-    const search = root.querySelector('[data-team-search]');
     const title = dialog.querySelector('[data-team-dialog-title]');
     const loading = dialog.querySelector('[data-team-dialog-loading]');
     const error = dialog.querySelector('[data-team-dialog-error]');
@@ -84,27 +83,6 @@
         });
     }
 
-    function applySearch() {
-        const query = (search?.value || '').trim().toLocaleLowerCase('cs-CZ');
-        let visibleCount = 0;
-        tables.forEach(table => {
-            const rows = [...table.querySelectorAll('[data-team-stats-row]')];
-            let tableCount = 0;
-            rows.forEach(row => {
-                const visible = !query || (row.dataset.teamName || '').toLocaleLowerCase('cs-CZ').includes(query);
-                row.hidden = !visible;
-                if (visible) {
-                    visibleCount++;
-                    tableCount++;
-                }
-            });
-            table.hidden = tableCount === 0;
-        });
-        if (feedback) feedback.textContent = query
-            ? `Nalezeno týmů: ${visibleCount}`
-            : `${visibleCount} týmů`;
-    }
-
     async function loadScope(scope) {
         const requestId = ++scopeRequestId;
         activeScope = scope;
@@ -173,7 +151,7 @@
                 });
             });
             sortTables();
-            applySearch();
+            if (feedback) feedback.textContent = '';
         } catch (requestError) {
             if (requestId !== scopeRequestId) return;
             if (feedback) feedback.textContent = requestError.message || 'Přehled týmů se nepodařilo načíst.';
@@ -616,9 +594,6 @@
     root.addEventListener('click', event => {
         const scopeButton = event.target.closest('[data-team-scope]');
         if (scopeButton) loadScope(scopeButton.dataset.teamScope);
-    });
-    root.addEventListener('input', event => {
-        if (event.target === search) applySearch();
     });
     document.addEventListener('click', event => {
         const h2hSortButton = event.target.closest('[data-h2h-sort]');

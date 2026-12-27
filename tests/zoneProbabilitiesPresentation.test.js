@@ -32,6 +32,14 @@ test('standings switches share the segmented tabs component', () => {
     assert.doesNotMatch(standingsTemplate, /class="mini-pill/);
 });
 
+test('team stats controls show clinch coloring modes instead of team search', () => {
+    assert.match(
+        standingsTemplate,
+        /class="team-stats-controls"[\s\S]*?class="clinch-mode-tabs segmented-tabs"/
+    );
+    assert.doesNotMatch(standingsTemplate, /data-team-search|team-stats-search/);
+});
+
 test('probability view renders a discrete colored segment and exact value for each zone', async () => {
     const bar = {
         children: [],
