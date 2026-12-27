@@ -1686,7 +1686,7 @@ const awayTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.away, mat
         </button>
         ${homeTipsHtml}
     </td>
-    <td class="vs"><div class="vs-inner match-vs-clickable" onclick="openMatchDetailModal('${escapeHtmlGlobal(String(match.id))}')" title="Detail zápasu" role="button" tabindex="0"><span class="match-vs">${vsText}</span>${matchTime ? `<span class="match-time">${matchTime}</span>` : ''}${friendly ? '<span class="friendly-match-badge">Přátelský</span>' : ''}${deadlineEpoch ? `<span class="match-deadline" data-deadline-epoch="${deadlineEpoch}" title="Uzávěrka tipování"></span>` : ''}</div></td>
+    <td class="vs"><div class="vs-inner match-vs-clickable" onclick="openMatchDetailModal('${escapeHtmlGlobal(String(match.id))}', { liga: '${escapeHtmlGlobal(selectedLiga)}', season: '${escapeHtmlGlobal(selectedSeason)}' })" title="Detail zápasu" role="button" tabindex="0"><span class="match-vs">${vsText}</span>${matchTime ? `<span class="match-time">${matchTime}</span>` : ''}${friendly ? '<span class="friendly-match-badge">Přátelský</span>' : ''}${deadlineEpoch ? `<span class="match-deadline" data-deadline-epoch="${deadlineEpoch}" title="Uzávěrka tipování"></span>` : ''}</div></td>
     <td style="width: calc(45%);">
         <button type="button" class="team-link away-btn ${selectedWinner === "away" ? "selected" : ""}" data-winner="away" ${matchStarted ? 'disabled' : ''}>
             <div class="team-info-row" style="justify-content: flex-end; width:100%;">
@@ -1763,7 +1763,7 @@ const awayTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.away, mat
         </button>
         ${homeTipsHtml}
     </td>
-    <td class="vs"><div class="vs-inner match-vs-clickable" onclick="openMatchDetailModal('${escapeHtmlGlobal(String(match.id))}')" title="Detail zápasu" role="button" tabindex="0"><span class="match-vs">${vsText}</span>${matchTime ? `<span class="match-time">${matchTime}</span>` : ''}${deadlineEpoch ? `<span class="match-deadline" data-deadline-epoch="${deadlineEpoch}" title="Uzávěrka tipování"></span>` : ''}</div></td>
+    <td class="vs"><div class="vs-inner match-vs-clickable" onclick="openMatchDetailModal('${escapeHtmlGlobal(String(match.id))}', { liga: '${escapeHtmlGlobal(selectedLiga)}', season: '${escapeHtmlGlobal(selectedSeason)}' })" title="Detail zápasu" role="button" tabindex="0"><span class="match-vs">${vsText}</span>${matchTime ? `<span class="match-time">${matchTime}</span>` : ''}${deadlineEpoch ? `<span class="match-deadline" data-deadline-epoch="${deadlineEpoch}" title="Uzávěrka tipování"></span>` : ''}</div></td>
     <td style="width: calc(45%);">
         <button type="button" class="team-link away-btn ${selectedWinner === "away" ? "selected" : ""}" data-winner="away" ${matchStarted ? 'disabled' : ''}>
             <div class="team-info-row" style="justify-content: flex-end; width:100%;">
