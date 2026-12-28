@@ -228,7 +228,7 @@ function readRule(body, prefix) {
         const of = String(body[`${prefix}Of`] || '').trim();
         return of ? { type, of } : blankRule();
     }
-    if (type === 'seed') {
+    if (type === 'seed' || type === 'seedLoser') {
         return {
             type,
             rank: Math.max(1, Number(body[`${prefix}Rank`]) || 1),
@@ -328,6 +328,10 @@ function loser(of) {
     return { type: 'loser', of };
 }
 
+function seededLoser(rank, order) {
+    return { type: 'seedLoser', rank, order };
+}
+
 function pair(home, away) {
     return { home, away };
 }
@@ -343,7 +347,7 @@ function presetTemplate(id, label) {
             sf1: pair(place(1), place(4)),
             sf2: pair(place(2), place(3)),
             fin: pair(winner('sf1'), winner('sf2')),
-            third: pair(loser('sf1'), loser('sf2'))
+            third: pair(seededLoser(1, 'highest'), seededLoser(1, 'lowest'))
         };
     } else if (id === 'top6') {
         base.columns = [{ title: 'Čtvrtfinále', slots: ['qf1', 'qf2', 'qf3'] }];
@@ -366,7 +370,7 @@ function presetTemplate(id, label) {
             sf1: pair(winner('qf1'), winner('qf2')),
             sf2: pair(winner('qf3'), winner('qf4')),
             fin: pair(winner('sf1'), winner('sf2')),
-            third: pair(loser('sf1'), loser('sf2'))
+            third: pair(seededLoser(1, 'highest'), seededLoser(1, 'lowest'))
         };
     } else if (id === 'playin') {
         base.columns = [
@@ -593,19 +597,19 @@ function resolveRule(rule, context) {
         if (!team) return { state: 'wait', label };
         return { state: 'ready', team, label: team.name };
     }
-    if (rule.type === 'seed') {
+    if (rule.type === 'seed' || rule.type === 'seedLoser') {
         const roundIndex = context.slot.roundIndex;
         const previous = roundIndex > 0 ? context.template.columns[roundIndex - 1] : null;
         const ids = previous ? (previous.slots || []).map(id => String(id)).filter(id => id !== columnSideId(previous)) : [];
         if (!ids.length) return { state: 'wait', label };
-        const winners = [];
+        const candidates = [];
         for (const id of ids) {
             const match = seriesBySlot(context.savedSlots, id, context.matches);
-            const team = seriesWinner(match, context.teamsById, 'winner');
+            const team = seriesWinner(match, context.teamsById, rule.type === 'seedLoser' ? 'loser' : 'winner');
             if (!team) return { state: 'wait', label };
-            winners.push(team);
+            candidates.push(team);
         }
-        const sorted = winners.slice().sort((a, b) => {
+        const sorted = candidates.slice().sort((a, b) => {
             const seedA = teamSeed(a, context.teamsByGroup);
             const seedB = teamSeed(b, context.teamsByGroup);
             const direction = rule.order === 'lowest' ? -1 : 1;
@@ -1067,7 +1071,8 @@ function ruleFields(prefix, rule, slots, groups, slotId, leagues) {
         ['fromEnd', 'Od konce tabulky'],
         ['winner', 'Vítěz zápasu'],
         ['loser', 'Poražený zápasu'],
-        ['seed', 'Seed z předchozího kola'],
+        ['seed', 'Seed z vítězů předchozího kola'],
+        ['seedLoser', 'Seed z poražených předchozího kola'],
         ['manual', 'Vybraný tým']
     ];
     const others = slots.filter(slot => slot.id !== slotId);
@@ -1106,7 +1111,7 @@ function ruleFields(prefix, rule, slots, groups, slotId, leagues) {
         <label class="pb-field pb-rule-extra" data-rule-panel="${prefix}" data-show="winner loser">Zápas
             <select name="${prefix}Of">${optionList(others.map(slot => ({ value: slot.id, label: slot.id.toUpperCase() })), current.of, 'Vyber zápas')}</select>
         </label>
-        <div class="pb-rule-extra" data-rule-panel="${prefix}" data-show="seed">
+        <div class="pb-rule-extra" data-rule-panel="${prefix}" data-show="seed seedLoser">
             <label class="pb-field">Pořadí
                 <input name="${prefix}Rank" type="number" min="1" value="${escapeHtml(current.rank || 1)}">
             </label>
@@ -1152,7 +1157,7 @@ function editorScript() {
                 var league = inspector && inspector.querySelector('[data-rule-league="' + prefix + '"]');
                 var phase = inspector && inspector.querySelector('[data-rule-phase="' + prefix + '"]');
                 var foreign = (league && league.value) || (phase && phase.value === 'playoff');
-                if (typeSelect && foreign && (typeSelect.value === 'empty' || typeSelect.value === 'seed' || typeSelect.value === 'winner' || typeSelect.value === 'loser' || typeSelect.value === 'manual')) {
+                if (typeSelect && foreign && (typeSelect.value === 'empty' || typeSelect.value === 'seed' || typeSelect.value === 'seedLoser' || typeSelect.value === 'winner' || typeSelect.value === 'loser' || typeSelect.value === 'manual')) {
                     typeSelect.value = 'place';
                 }
             }

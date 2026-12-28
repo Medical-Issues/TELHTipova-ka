@@ -135,7 +135,11 @@ function ruleLabel(rule) {
     if (rule.type === 'loser' && rule.of) return `Poražený ${String(rule.of).toUpperCase()}`;
     if (rule.type === 'seed') {
         const which = rule.order === 'lowest' ? 'nejnižší' : 'nejvyšší';
-        return `${rule.rank}. ${which} seed`;
+        return `${rule.rank}. ${which} seed vítězů`;
+    }
+    if (rule.type === 'seedLoser') {
+        const which = rule.order === 'lowest' ? 'nejnižší' : 'nejvyšší';
+        return `${rule.rank}. ${which} seed poražených`;
     }
     if (rule.type === 'manual') return 'Vybraný tým';
     return '';
