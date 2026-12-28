@@ -324,10 +324,6 @@ function winner(of) {
     return { type: 'winner', of };
 }
 
-function loser(of) {
-    return { type: 'loser', of };
-}
-
 function seededLoser(rank, order) {
     return { type: 'seedLoser', rank, order };
 }
