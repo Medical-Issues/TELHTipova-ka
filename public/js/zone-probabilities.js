@@ -224,7 +224,8 @@
                     markUnavailable(result.error || 'Výpočet opakovaně selhal.', true);
                     return;
                 }
-                throw new Error(result.error || 'Opakované spuštění výpočtu selhalo.');
+                markUnavailable(result.error || 'Opakované spuštění výpočtu selhalo.');
+                return;
             }
             await poll();
         } catch (error) {
