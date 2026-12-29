@@ -2520,7 +2520,7 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .pending-tips-summary-link:hover .pending-tips-count {
-    color: var(--accent-orange);
+    color: var(--primary);
 }
 
 .pending-tips-count {

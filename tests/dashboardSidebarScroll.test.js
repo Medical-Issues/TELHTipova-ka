@@ -7,9 +7,9 @@ const styles = fs.readFileSync(path.join(__dirname, '../public/css/modern-design
 const userRoutes = fs.readFileSync(path.join(__dirname, '../routes/user.js'), 'utf8');
 
 test('dashboard left column uses page scrolling instead of a nested sticky scroll container', () => {
-    const statsContainerRule = styles.match(/\.stats-container\s*\{([^}]*)\}/)?.[1];
-    const leftPanelRule = styles.match(/\.left-panel\s*\{([^}]*)\}/)?.[1];
-    const rootRule = styles.match(/html\s*\{([^}]*)\}/)?.[1];
+    const statsContainerRule = styles.match(/\.stats-container\s*\{([^}]*)}/)?.[1];
+    const leftPanelRule = styles.match(/\.left-panel\s*\{([^}]*)}/)?.[1];
+    const rootRule = styles.match(/html\s*\{([^}]*)}/)?.[1];
 
     assert.ok(statsContainerRule, 'stats container should have its own layout rule');
     assert.doesNotMatch(statsContainerRule, /position:\s*sticky|overflow-y\s*:|max-height\s*:/);
