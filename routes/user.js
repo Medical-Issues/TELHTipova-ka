@@ -15,7 +15,7 @@ const { calculateTeamMatchStats } = require('../utils/teamMatchStats');
 const { buildTeamStatisticsOverview, buildTeamStatisticsDetail } = require('../utils/teamStatistics');
 const { formatMatchScore, getMatchDecisionLabel, serializePlayedMatch } = require('../utils/matchDecision');
 const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, isVisibleFriendlyMatch } = require('../utils/matchType');
-const { getFriendlyMatchTip, getFriendlyMatchTipPoints, getFriendlyMatchTipScores, getFriendlyMatchTipLeaderboard } = require('../utils/friendlyMatchTips');
+const { getFriendlyMatchTip, getFriendlyMatchTipPoints, getFriendlyMatchTipLeaderboard } = require('../utils/friendlyMatchTips');
 const { resolveDefaultLeague } = require('../utils/upcomingDefaultLeague');
 const { getZoneProbabilityJob } = require('../utils/zoneProbabilityService');
 const {
@@ -1791,46 +1791,6 @@ const awayTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.away, mat
                 }
             }
             html += `</tbody></table>`;
-        }
-
-        const finishedFriendlyMatches = matches
-            .filter(match => isFriendlyMatch(match) && match.result && String(match.season) === String(selectedSeason))
-            .filter(match => selectedLiga === FRIENDLY_LEAGUE_NAME || String(match.liga) === String(selectedLiga))
-            .filter(match => selectedLiga !== FRIENDLY_LEAGUE_NAME || isVisibleFriendlyMatch(match, publicFriendlyTeamIds))
-            .sort((a, b) => new Date(b.datetime || b.date) - new Date(a.datetime || a.date));
-
-        if (finishedFriendlyMatches.length > 0) {
-            html += `
-            <div class="date-divider friendly-match-divider" style="margin-top: 24px;">
-                <span class="date-badge">🤝 ${selectedLiga === FRIENDLY_LEAGUE_NAME ? 'Odehraná přátelská utkání · body tipérů' : 'Odehraná přátelská utkání'}</span>
-                <div class="date-line"></div>
-            </div>
-            <div class="friendly-results-list">`;
-
-            finishedFriendlyMatches.forEach(match => {
-                const homeTeam = teams.find(team => String(team.id) === String(match.homeTeamId));
-                const awayTeam = teams.find(team => String(team.id) === String(match.awayTeamId));
-                const tipScores = selectedLiga === FRIENDLY_LEAGUE_NAME
-                    ? getFriendlyMatchTipScores(match, allUsers, selectedSeason, selectedLiga)
-                    : [];
-                const scoreBadgesHtml = tipScores.map(({ username: tipper, points }) => `
-                    <span style="display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border:1px solid var(--border-subtle); border-radius:999px; color:var(--text-muted); font-size:12px; font-weight:700;">
-                        <span>${escapeHtmlGlobal(tipper)}</span><strong>${points} b.</strong>
-                    </span>`).join('');
-                const decisionLabel = getMatchDecisionLabel(match.result);
-
-                html += `
-                <div class="friendly-result-card" style="margin-bottom:10px; padding:12px; border:1px solid var(--border-subtle); border-radius:12px; background:var(--bg-card);">
-                    <div style="display:flex; align-items:center; justify-content:center; gap:10px; text-align:center; font-weight:700;">
-                        <span>${escapeHtmlGlobal(homeTeam?.name || '???')}</span>
-                        <span style="white-space:nowrap;">${escapeHtmlGlobal(formatMatchScore(match.result))}${decisionLabel ? ` <small style="color:var(--text-muted);">${escapeHtmlGlobal(decisionLabel)}</small>` : ''}</span>
-                        <span>${escapeHtmlGlobal(awayTeam?.name || '???')}</span>
-                    </div>
-                    ${scoreBadgesHtml ? `<div style="display:flex; justify-content:center; flex-wrap:wrap; gap:6px; margin-top:9px;">${scoreBadgesHtml}</div>` : ''}
-                </div>`;
-            });
-
-            html += `</div>`;
         }
 
         html += `</section></main><script>
