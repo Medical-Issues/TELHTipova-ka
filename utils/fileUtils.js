@@ -1779,7 +1779,7 @@ async function generateStatsHtml(username, currentUserStats, userStats) {
                     </div>
                     <ul class="scoring-list">
                         <li>
-                            <span>Vítěz série + přesné skóre zápasů</span>
+                            <span>Vítěz série + přesný počet zápasů</span>
                             <span class="pts-pill pts-amber">+3 b</span>
                         </li>
                         <li>
@@ -1898,7 +1898,7 @@ async function generateLeftPanel(data, isHistory = false) {
         </section>`;
     }).join('');
     const standingsRulesDialogHtml = selectedLiga === FRIENDLY_LEAGUE_NAME ? '' : `
-        <div class="standings-rules-toolbar">
+        <div class="standings-rules-toolbar modern-stats-card">
             <span>Pořadí tabulky se řídí pravidly této ligy.</span>
             <button type="button" class="standings-rules-button" onclick="document.getElementById('standings-rules-dialog').showModal()">
                 <span aria-hidden="true">☷</span> Pravidla řazení
@@ -1942,7 +1942,7 @@ async function generateLeftPanel(data, isHistory = false) {
             <button type="button" class="segmented-btn" data-standings-view-toggle="probabilities" aria-pressed="false">Pravděpodobnosti</button>
         </div>` : ''}
         <div data-standings-view-panel="table">
-        <div class="team-stats-controls" data-team-stats-controls data-season="${escapeHtmlAttribute(selectedSeason)}" data-league="${escapeHtmlAttribute(selectedLiga)}">
+        <div class="team-stats-controls control-bubble" data-team-stats-controls data-season="${escapeHtmlAttribute(selectedSeason)}" data-league="${escapeHtmlAttribute(selectedLiga)}">
             <div class="team-stats-scope" role="group" aria-label="Rozsah týmových statistik">
                 <button type="button" class="active" data-team-scope="all" aria-pressed="true">Celkem</button>
                 <button type="button" data-team-scope="home" aria-pressed="false">Doma</button>

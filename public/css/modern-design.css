@@ -2448,15 +2448,27 @@ h1, h2, h3, h4, h5, h6 {
     max-width: 1560px;
     margin: 0 auto;
     width: 100%;
-    display: flex;
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content minmax(0, 1fr);
     align-items: center;
 }
 
 .time-badge {
+    grid-column: 1;
     display: flex;
     align-items: center;
     gap: 8px;
+}
+
+.time-bar-center {
+    grid-column: 2;
+    justify-self: center;
+    min-width: 0;
+}
+
+.time-bar-version {
+    grid-column: 3;
+    justify-self: end;
 }
 
 .live-dot {
@@ -2491,6 +2503,76 @@ h1, h2, h3, h4, h5, h6 {
     border-color: var(--border-hover);
 }
 
+.pending-tips-summary {
+    color: var(--text-main);
+    font-size: 12px;
+    text-align: center;
+    white-space: nowrap;
+}
+
+.pending-tips-summary-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: inherit;
+    text-decoration: none;
+}
+
+.pending-tips-summary-link:hover .pending-tips-count {
+    color: var(--accent-orange);
+}
+
+.pending-tips-count {
+    color: var(--text-main);
+    font-weight: 700;
+    transition: color 0.15s ease;
+}
+
+.pending-tips-deadline {
+    color: var(--text-dim);
+    font-size: 11px;
+}
+
+.pending-tips-summary.is-complete {
+    color: var(--accent-green);
+    font-weight: 700;
+}
+
+@media (max-width: 700px) {
+    .time-bar-inner {
+        grid-template-columns: minmax(0, 1fr) max-content;
+        row-gap: 6px;
+    }
+
+    .time-badge {
+        grid-column: 1;
+        grid-row: 1;
+        min-width: 0;
+    }
+
+    .time-bar-version {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+    .time-bar-center {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+}
+
+@media (max-width: 380px) {
+    .pending-tips-summary-link {
+        gap: 5px;
+    }
+
+    .pending-tips-summary,
+    .pending-tips-deadline {
+        font-size: 10px;
+    }
+}
+
 /* =========================================================
    LAYOUTS & CONTAINERS
    ========================================================= */
@@ -2522,18 +2604,12 @@ h1, h2, h3, h4, h5, h6 {
     gap: 24px;
 }
 
-.stats-container, .left-panel {
+.stats-container {
     width: 100%;
-    position: sticky;
-    top: 80px;
-    transition: top 0.1s ease-out;
-    max-height: calc(100vh - 100px);
-    overflow-y: auto;
-    scrollbar-width: thin;
-    scrollbar-color: var(--text-dim) transparent;
 }
 
 .left-panel {
+    width: 100%;
     scrollbar-width: none;
     -ms-overflow-style: none;
 }
@@ -2709,39 +2785,47 @@ main[data-league-branding="true"] .history-btn.active {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 6px;
     margin: 12px 0 16px;
-    padding: 10px 12px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: linear-gradient(110deg, color-mix(in srgb, var(--primary) 7%, var(--bg-surface)), var(--bg-surface));
     color: var(--text-muted);
     font-size: 11px;
 }
 
+.control-bubble {
+    box-sizing: border-box;
+    min-height: 50px;
+    padding: 6px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
+}
+
+.btn-recent-activity,
 .standings-rules-button {
     display: inline-flex;
     flex: 0 0 auto;
     align-items: center;
     justify-content: center;
-    gap: 7px;
-    min-height: 36px;
-    padding: 7px 12px;
-    border: 1px solid color-mix(in srgb, var(--primary) 36%, var(--border-subtle));
-    border-radius: var(--radius-sm);
-    background: color-mix(in srgb, var(--primary) 13%, var(--bg-card));
-    color: var(--text-main);
+    gap: 4px;
+    box-sizing: border-box;
+    padding: 4px 10px;
+    border: 1px solid rgba(255, 85, 0, 0.35);
+    border-radius: var(--radius-sm, 6px);
+    background: rgba(255, 85, 0, 0.12);
+    color: var(--primary, #ff5500);
     font: inherit;
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
     cursor: pointer;
-    transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+    transition: all 0.2s ease;
 }
 
+.btn-recent-activity:hover,
 .standings-rules-button:hover {
+    background: rgba(255, 85, 0, 0.25);
+    border-color: var(--primary, #ff5500);
+    color: #fff;
     transform: translateY(-1px);
-    border-color: var(--primary);
-    background: color-mix(in srgb, var(--primary) 22%, var(--bg-card));
 }
 
 .standings-rules-button:focus-visible,
@@ -3839,6 +3923,10 @@ tr.locked.clinched-neutral td:first-child, tr.locked.neutral td:first-child {
     padding: 18px 20px;
     margin-bottom: 20px;
     box-shadow: var(--shadow-card);
+}
+
+.standings-rules-toolbar.modern-stats-card {
+    margin: 12px 0 16px;
 }
 
 .stats-card-header {
@@ -6805,10 +6893,6 @@ td.vs {
     align-items: center;
     gap: 6px;
     margin: -4px 0 12px;
-    padding: 6px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
 }
 
 .team-stats-scope {
@@ -6816,14 +6900,36 @@ td.vs {
     flex: 0 0 auto;
     grid-column: 2;
     justify-self: center;
+    min-height: 36px;
+    box-sizing: border-box;
+    align-items: center;
     gap: 3px;
     padding: 3px;
+    border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md);
-    background: rgba(0, 0, 0, 0.2);
+    background: var(--bg-base);
 }
 
-.team-stats-scope button {
+.team-stats-controls .team-stats-scope,
+.team-stats-controls .clinch-mode-tabs {
+    min-height: 36px;
+    box-sizing: border-box;
+    align-items: center;
+    gap: 3px;
+    padding: 3px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-base);
+}
+
+.team-stats-controls .team-stats-scope button,
+.team-stats-controls .clinch-mode-tabs .segmented-btn {
+    display: inline-flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: center;
     min-height: 30px;
+    box-sizing: border-box;
     padding: 4px 7px;
     border: 0;
     border-radius: calc(var(--radius-md) - 3px);
@@ -6832,13 +6938,39 @@ td.vs {
     font: inherit;
     font-size: 10px;
     font-weight: 700;
+    line-height: 1.2;
     cursor: pointer;
+    text-align: center;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 
-.team-stats-scope button.active {
+.team-stats-controls .team-stats-scope button:not(.active):hover,
+.team-stats-controls .clinch-mode-tabs .segmented-btn:not(.active):hover {
+    background: color-mix(in srgb, var(--primary) 9%, transparent);
+    color: var(--text-main);
+    text-decoration: none;
+}
+
+.team-stats-controls .team-stats-scope button.active,
+.team-stats-controls .clinch-mode-tabs .segmented-btn.active {
     background: color-mix(in srgb, var(--primary) 18%, var(--bg-card));
     color: var(--text-main);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 28%, transparent);
+}
+
+.team-stats-controls .team-stats-scope button.active:hover,
+.team-stats-controls .clinch-mode-tabs .segmented-btn.active:hover {
+    background: color-mix(in srgb, var(--primary) 22%, var(--bg-card));
+}
+
+.team-stats-controls .team-stats-scope button:focus-visible,
+.team-stats-controls .clinch-mode-tabs .segmented-btn:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+    position: relative;
+    z-index: 1;
 }
 
 .team-stats-controls .clinch-switch {
@@ -6860,14 +6992,10 @@ td.vs {
     flex-wrap: nowrap;
     width: auto;
     min-width: 0;
-    gap: 2px;
 }
 
 .team-stats-controls .clinch-mode-tabs .segmented-btn {
-    flex: 0 1 auto;
-    padding: 5px 7px;
-    font-size: 10px;
-    white-space: nowrap;
+    align-content: center;
 }
 
 .team-stats-feedback {
@@ -7949,7 +8077,7 @@ td.vs {
    SCORING RULES (IMPROVED DASHBOARD WIDGET)
    ========================================================= */
 .scoring-rules-wrapper {
-    margin-top: 24px;
+    margin-top: 0;
 }
 
 .scoring-cards-grid {
@@ -8538,28 +8666,6 @@ td.vs {
 /* =========================================================
    USER PROFILE, H2H DUEL & RECENT ACTIVITY MODALS
    ========================================================= */
-.btn-recent-activity {
-    background: rgba(255, 85, 0, 0.12);
-    border: 1px solid rgba(255, 85, 0, 0.35);
-    color: var(--primary, #ff5500);
-    padding: 4px 10px;
-    border-radius: var(--radius-sm, 6px);
-    font-size: 11px;
-    font-weight: 700;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    transition: all 0.2s ease;
-}
-
-.btn-recent-activity:hover {
-    background: rgba(255, 85, 0, 0.25);
-    border-color: var(--primary, #ff5500);
-    color: #fff;
-    transform: translateY(-1px);
-}
-
 .user-profile-link {
     color: inherit;
     text-decoration: none;
@@ -11156,7 +11262,7 @@ body.usersite.christmas-theme .section-header {
 }
 
 body.usersite.christmas-theme .section-title svg {
-    color: var(--christmas-gold);
+    color: var(--primary);
 }
 
 @media (prefers-reduced-motion: reduce) {

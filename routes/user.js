@@ -18,6 +18,7 @@ const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, isVisibleFriendlyMatch } = requir
 const { getFriendlyMatchTip, getFriendlyMatchTipPoints, getFriendlyMatchTipLeaderboard } = require('../utils/friendlyMatchTips');
 const { resolveDefaultLeague } = require('../utils/upcomingDefaultLeague');
 const { getZoneProbabilityJob } = require('../utils/zoneProbabilityService');
+const { summarizePendingMatches } = require('../utils/pendingMatchSummary');
 const {
     getLeagueBrandingImageFilename,
     findLeagueBranding,
@@ -305,7 +306,7 @@ router.use((req, res, next) => {
     next();
 });
 
-async function renderUserHeader({ username, selectedLiga, uniqueLeagues = [], activeTab = 'matches', csrfToken = '', timeWidgetHtml = '' }) {
+async function renderUserHeader({ username, selectedLiga, uniqueLeagues = [], activeTab = 'matches', csrfToken = '', timeWidgetHtml = '', headerCenterHtml = '' }) {
     const initials = (username ? username.substring(0, 2).toUpperCase() : 'U');
     const isFriendlyLeague = selectedLiga === FRIENDLY_LEAGUE_NAME;
     const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, (char) => ({
@@ -525,7 +526,8 @@ async function renderUserHeader({ username, selectedLiga, uniqueLeagues = [], ac
                     <div class="live-dot"></div>
                     <span>${timeWidgetHtml}</span>
                 </div>
-                <div>
+                ${headerCenterHtml ? `<div class="time-bar-center">${headerCenterHtml}</div>` : ''}
+                <div class="time-bar-version">
                     <a href="#" onclick="showVersionNotificationManual(); return false;" id="version-badge" class="version-link">v<span id="current-version">...</span></a>
                 </div>
             </div>
@@ -533,6 +535,33 @@ async function renderUserHeader({ username, selectedLiga, uniqueLeagues = [], ac
     </header>
     <input type="hidden" id="globalCsrfToken" value="${csrfToken}">
     `;
+}
+
+function renderPendingTipsSummary(summary, currentPragueTimeISO) {
+    if (!summary.availableCount) return '';
+    if (!summary.pendingCount) {
+        return '<div id="pending-tips-summary" class="pending-tips-summary is-complete" role="status"><span class="pending-tips-complete">Máš všechno natipováno</span></div>';
+    }
+
+    const countLabel = summary.pendingCount === 1
+        ? 'zápas'
+        : [2, 3, 4].includes(summary.pendingCount) ? 'zápasy' : 'zápasů';
+    const matchId = escapeHtmlGlobal(String(summary.nextMatch.id));
+    let deadlineLabel = '';
+    if (summary.nextMatchStart) {
+        const dateLabel = summary.nextMatchStart.slice(0, 10) === currentPragueTimeISO.slice(0, 10)
+            ? summary.nextMatchStart.slice(11, 16)
+            : `${summary.nextMatchStart.slice(8, 10)}. ${summary.nextMatchStart.slice(5, 7)}. ${summary.nextMatchStart.slice(11, 16)}`;
+        deadlineLabel = `· Uzávěrka ${dateLabel}`;
+    }
+
+    return `
+        <div id="pending-tips-summary" class="pending-tips-summary" role="status" aria-live="polite">
+            <a class="pending-tips-summary-link" href="#match-${matchId}" aria-label="Zbývá natipovat ${summary.pendingCount} ${countLabel}. Přejít na nejbližší zápas bez tipu.">
+                <strong class="pending-tips-count">Zbývá natipovat ${summary.pendingCount} ${countLabel}</strong>
+                <span class="pending-tips-deadline">${deadlineLabel}</span>
+            </a>
+        </div>`;
 }
 
 function renderNotificationScript(csrfToken = '') {
@@ -721,7 +750,7 @@ router.get("/table-tip", requireLogin, async (req, res) => {
 <html lang="cs">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="preconnect" href="https://fonts.googleapis.com">
             <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
             <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
@@ -975,58 +1004,15 @@ html += await generateLeftPanel(data);
                 });
             }
             document.addEventListener('DOMContentLoaded', () => {
-                const sidebar = document.querySelector('.left-panel');
-                const container = document.querySelector('.stats-container');
-
-                if (!sidebar || !container) return;
-
-                let lastScrollY = window.scrollY;
-                let topOffset = 20; // Výchozí odsazení odshora
-                const margin = 20; // Mezera nahoře i dole
-
-                window.addEventListener('scroll', () => {
-                    // Pokud je obrazovka dostatečně velká, že se tam panel vejde celý, normálně ho přilepíme k vršku
-                    if (sidebar.offsetHeight <= window.innerHeight) {
-                        sidebar.style.top = margin + 'px';
-                        return;
-                    }
-
-                    const currentScrollY = window.scrollY;
-                    const scrollDelta = currentScrollY - lastScrollY;
-                    const viewportHeight = window.innerHeight;
-                    const sidebarHeight = sidebar.offsetHeight;
-
-                    // Minimální hodnota 'top', aby se ukázal spodek panelu (bude to záporné číslo)
-                    const minTop = viewportHeight - sidebarHeight - margin;
-
-                    if (scrollDelta > 0) {
-                        // SCROLUJEME DOLŮ
-                        topOffset -= scrollDelta;
-                        if (topOffset < minTop) {
-                            topOffset = minTop; // Zastavíme, když dorazíme na konec panelu (přilepí se ke spodku)
+                fetch('/api/version')
+                    .then(res => res.json())
+                    .then(data => {
+                        const versionBadge = document.getElementById('current-version');
+                        if (versionBadge) {
+                            versionBadge.textContent = data.version;
                         }
-                    } else if (scrollDelta < 0) {
-                        // SCROLUJEME NAHORU
-                        topOffset -= scrollDelta; // (odčítáme záporné číslo = přičítáme)
-                        if (topOffset > margin) {
-                            topOffset = margin; // Zastavíme, když dorazíme na začátek panelu (přilepí se k vršku)
-                        }
-                    }
-
-                    sidebar.style.top = topOffset + 'px';
-                    lastScrollY = currentScrollY;
-                });
-
-                // Načíst verzi a zobrazit v badge
-fetch('/api/version')
-        .then(res => res.json())
-        .then(data => {
-            const versionBadge = document.getElementById('current-version');
-            if (versionBadge) {
-                versionBadge.textContent = data.version;
-            }
-        })
-        .catch(err => console.error('Nepodařilo se načíst verzi', err));
+                    })
+                    .catch(err => console.error('Nepodařilo se načíst verzi', err));
             });
         </script>
         <script src="/js/version-notification.js"></script>
@@ -1512,6 +1498,23 @@ router.get('/', requireLogin, async (req, res) => {
     const publicFriendlyTeamIds = new Set(teams
         .filter(team => allowedLeagues.includes(team.liga))
         .map(team => String(team.id)));
+    const matchesData = matches
+        .filter(match => (String(match.liga) === String(selectedLiga) || (selectedLiga === FRIENDLY_LEAGUE_NAME && isFriendlyMatch(match))) && !match.result)
+        .filter(match => String(match.season) === String(selectedSeason))
+        .filter(match => selectedLiga !== FRIENDLY_LEAGUE_NAME || (
+            isFriendlyMatch(match) &&
+            publicFriendlyTeamIds.has(String(match.homeTeamId)) &&
+            publicFriendlyTeamIds.has(String(match.awayTeamId))
+        ))
+        .sort((a, b) => new Date(a.datetime || a.date) - new Date(b.datetime || b.date));
+    const currentPragueTimeISO = toPragueDateTime(new Date());
+    const pendingTipSummary = summarizePendingMatches(matchesData, currentUserMatchTips, {
+        nowPrague: currentPragueTimeISO,
+        toPragueDateTime
+    });
+    const headerCenterHtml = String(username || '').toLowerCase() === 'admin'
+        ? ''
+        : renderPendingTipsSummary(pendingTipSummary, currentPragueTimeISO);
     // DEBUG PRO MAXA LIGU
 
 // --- HTML START ---
@@ -1520,7 +1523,7 @@ router.get('/', requireLogin, async (req, res) => {
 <html lang="cs">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="preconnect" href="https://fonts.googleapis.com">
             <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
             <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
@@ -1539,7 +1542,8 @@ ${await renderUserHeader({
     uniqueLeagues,
     activeTab: 'matches',
     csrfToken: req.session.csrfToken || '',
-    timeWidgetHtml: await generateTimeWidget()
+    timeWidgetHtml: await generateTimeWidget(),
+    headerCenterHtml
 })}
 <main class="main_page">`;
 
@@ -1559,15 +1563,6 @@ ${await renderUserHeader({
         </div>
     `;
 
-    const matchesData = (await Matches.findAll())
-            .filter(m => (String(m.liga) === String(selectedLiga) || (selectedLiga === FRIENDLY_LEAGUE_NAME && isFriendlyMatch(m))) && !m.result)
-            .filter(m => String(m.season) === String(selectedSeason))
-            .filter(m => selectedLiga !== FRIENDLY_LEAGUE_NAME || (
-                isFriendlyMatch(m) &&
-                publicFriendlyTeamIds.has(String(m.homeTeamId)) &&
-                publicFriendlyTeamIds.has(String(m.awayTeamId))
-            ))
-            .sort((a, b) => new Date(a.datetime) - new Date(b.datetime));
     const postponedMatches = matchesData.filter(m => m.postponed);
     const normalMatches = matchesData.filter(m => !m.postponed);
     const LABEL_POSTPONED = "Odložené zápasy";
@@ -1588,8 +1583,6 @@ ${await renderUserHeader({
         if (!groupedByDate[groupKey]) groupedByDate[groupKey] = { postponed: false, friendly, matches: [] };
         groupedByDate[groupKey].matches.push(match);
     });
-
-    const currentPragueTimeISO = toPragueDateTime(new Date());
 
         for (const [dateKey, dateGroup] of Object.entries(groupedByDate)) {
             if (dateGroup.postponed) {
@@ -1676,7 +1669,7 @@ const awayTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.away, mat
                 } else if (!isPlayoff) {
                     // --- ZÁKLADNÍ ČÁST (Simple Match) ---
                     html += `
-<tr class="match-row simple-match-row ${matchStarted ? 'is-locked' : ''} ${friendly ? 'friendly-match-row' : ''}" data-match-id="${match.id}">
+<tr id="match-${escapeHtmlGlobal(String(match.id))}" class="match-row simple-match-row ${matchStarted ? 'is-locked' : ''} ${friendly ? 'friendly-match-row' : ''}" data-match-id="${match.id}">
     <td style="width: calc(45%);">
         <button type="button" class="team-link home-btn ${selectedWinner === "home" ? "selected" : ""}" data-winner="home" ${matchStarted ? 'disabled' : ''}>
             <div class="team-info-row">
@@ -1753,7 +1746,7 @@ const awayTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.away, mat
                     }
 
                     html += `
-        <tr class="match-row playoff-parent-row" data-match-id="${match.id}">
+        <tr id="match-${escapeHtmlGlobal(String(match.id))}" class="match-row playoff-parent-row" data-match-id="${match.id}">
     <td style="width: calc(45%);">
         <button type="button" class="team-link home-btn ${selectedWinner === "home" ? "selected" : ""}" data-winner="home" ${matchStarted ? 'disabled' : ''}>
             <div class="team-info-row">
@@ -1795,6 +1788,42 @@ const awayTipsHtml = tipsBreakdown ? renderMatchTipsSide(tipsBreakdown.away, mat
 
         html += `</section></main><script>
 document.addEventListener('DOMContentLoaded', () => {
+function updatePendingTipsSummary() {
+    const summary = document.getElementById('pending-tips-summary');
+    if (!summary || summary.classList.contains('is-complete')) return;
+
+    const pendingRows = [...document.querySelectorAll('tr[data-match-id]')]
+        .filter(row => {
+            const buttons = [...row.querySelectorAll('.team-link')];
+            return buttons.length > 0 && !buttons.some(button => button.disabled) && !buttons.some(button => button.classList.contains('selected'));
+        });
+    if (pendingRows.length === 0) {
+        summary.classList.add('is-complete');
+        summary.innerHTML = '<span class="pending-tips-complete">Máš všechno natipováno</span>';
+        return;
+    }
+
+    const countLabel = pendingRows.length === 1 ? 'zápas' : ([2, 3, 4].includes(pendingRows.length) ? 'zápasy' : 'zápasů');
+    const nextRow = pendingRows
+        .map(row => ({ row, epoch: Number(row.querySelector('[data-deadline-epoch]')?.dataset.deadlineEpoch) }))
+        .filter(item => Number.isFinite(item.epoch) && item.epoch > 0)
+        .sort((a, b) => a.epoch - b.epoch)[0]?.row || pendingRows[0];
+    const link = summary.querySelector('.pending-tips-summary-link');
+    const count = summary.querySelector('.pending-tips-count');
+    const deadline = summary.querySelector('.pending-tips-deadline');
+    if (count) count.textContent = 'Zbývá natipovat ' + pendingRows.length + ' ' + countLabel;
+    if (link && nextRow) {
+        link.href = '#match-' + encodeURIComponent(nextRow.dataset.matchId);
+        const epoch = Number(nextRow.querySelector('[data-deadline-epoch]')?.dataset.deadlineEpoch);
+        if (deadline && Number.isFinite(epoch) && epoch > 0) {
+            const date = new Intl.DateTimeFormat('cs-CZ', { day: 'numeric', month: 'numeric', timeZone: 'Europe/Prague' }).format(new Date(epoch));
+            const time = new Intl.DateTimeFormat('cs-CZ', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Prague' }).format(new Date(epoch));
+            deadline.textContent = '· Uzávěrka ' + date + ' ' + time;
+        }
+        link.setAttribute('aria-label', 'Zbývá natipovat ' + pendingRows.length + ' ' + countLabel + '. Přejít na nejbližší zápas bez tipu.');
+    }
+}
+
 function sendTip(formData, homeBtn, awayBtn, loserRow) {
 const winner = formData.get('winner');
 const csrfToken = document.getElementById('globalCsrfToken')?.value || document.querySelector('input[name="_csrf"]')?.value || '';
@@ -1816,6 +1845,7 @@ fetch('/tip', {
     if(homeBtn) { homeBtn.classList.toggle('selected', winner === 'home'); if(winner === 'home' && awayBtn) awayBtn.classList.remove('selected'); }
     if(awayBtn) { awayBtn.classList.toggle('selected', winner === 'away'); if(winner === 'away' && homeBtn) homeBtn.classList.remove('selected'); }
     if(loserRow) loserRow.style.display = 'table-row';
+    updatePendingTipsSummary();
     // Aktualizace odznaku na ikoně PWA po uložení tipu (AJAX, bez reloadu)
     if (typeof syncAppBadge === 'function') syncAppBadge();
 })
@@ -1994,7 +2024,7 @@ router.get('/history', requireLogin, async (req, res) => {
         <html lang="cs">
         <head>
             <meta charset="UTF-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
             <link rel="preconnect" href="https://fonts.googleapis.com">
             <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
             <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
@@ -2167,13 +2197,13 @@ router.get('/history/prestupy', requireLogin, async (req, res) => {
 <!DOCTYPE html>
 <html lang="cs">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-            <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-            <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
-            <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
-<title>Přestupy – ${selectedLiga} ${selectedSeason}</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+    <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
+    <title>Přestupy – ${selectedLiga} ${selectedSeason}</title>
 <link rel="stylesheet" href="/css/modern-design.css" />
 <script src="/js/version-notification.js"></script>
 <link rel="icon" href="/images/logo.png">
@@ -2379,12 +2409,12 @@ router.get('/history/a', requireLogin, async (req, res) => {
 <html lang="cs">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="preconnect" href="https://fonts.googleapis.com">
             <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
             <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
             <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
-<title>Tipovačka – Historie ${selectedLiga} ${selectedSeason}</title>
+            <title>Tipovačka – Historie ${selectedLiga} ${selectedSeason}</title>
 <link rel="stylesheet" href="/css/modern-design.css" />
 <script src="/js/version-notification.js"></script>
 <script src="/js/match-tips.js?v=h2h-winner-20261129"></script>
@@ -2806,12 +2836,12 @@ router.get('/history/table', requireLogin, async (req, res) => {
 <html lang="cs">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="preconnect" href="https://fonts.googleapis.com">
             <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
             <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
             <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
-<title>Tipovačka – Historie tabulky ${selectedLiga} ${selectedSeason}</title>
+            <title>Tipovačka – Historie tabulky ${selectedLiga} ${selectedSeason}</title>
 <link rel="stylesheet" href="/css/modern-design.css" />
 <script src="/js/version-notification.js"></script>
 <link rel="icon" href="/images/logo.png">
@@ -3007,12 +3037,12 @@ router.get('/history/roster', requireLogin, async (req, res) => {
 <html lang="cs">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="preconnect" href="https://fonts.googleapis.com">
             <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
             <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
             <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
-<title>Soupisky – ${selectedLiga} ${selectedSeason}</title>
+            <title>Soupisky – ${selectedLiga} ${selectedSeason}</title>
 <link rel="stylesheet" href="/css/modern-design.css" />
 <script src="/js/version-notification.js"></script>
 <link rel="icon" href="/images/logo.png">
@@ -3284,7 +3314,7 @@ router.get("/prestupy", requireLogin, async (req, res) => {
             <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
             <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Přestupy – Tipovačka</title>
 <link rel="stylesheet" href="/css/modern-design.css" />
 <script src="/js/version-notification.js"></script>
@@ -3893,7 +3923,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
             <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;">
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Chyba - Tipovačka</title>
 <link rel="stylesheet" href="/css/modern-design.css" />
 <link rel="icon" href="/images/logo.png">
@@ -4548,7 +4578,7 @@ router.get("/image-exporter", requireLogin, async (req, res) => {
 <html lang="cs">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="preconnect" href="https://fonts.googleapis.com">
             <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
             <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
@@ -6719,7 +6749,7 @@ router.get('/faq', requireLogin, async (req, res) => {
 <html lang="cs">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
@@ -6894,7 +6924,7 @@ router.get('/calendar', requireLogin, async (req, res) => {
 <html lang="cs">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
