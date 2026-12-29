@@ -3797,6 +3797,33 @@ tr.locked.clinched-neutral td:first-child, tr.locked.neutral td:first-child {
     color: #fca5a5;
 }
 
+.zone-probability-retry {
+    flex: 0 0 auto;
+    padding: 5px 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    color: var(--text-main);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.zone-probability-retry:hover:not(:disabled) {
+    border-color: var(--primary);
+    color: var(--primary);
+}
+
+.zone-probability-retry:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.zone-probability-retry:disabled {
+    cursor: wait;
+    opacity: 0.65;
+}
+
 .zone-prob-loading-track {
     display: block;
     width: 84px;

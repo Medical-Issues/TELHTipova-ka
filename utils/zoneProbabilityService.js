@@ -4,6 +4,7 @@ const { Worker } = require('worker_threads');
 
 const JOB_TTL_MS = 60 * 60 * 1000;
 const MAX_JOBS = 50;
+const MAX_MANUAL_RETRIES = 3;
 const jobs = new Map();
 let worker = null;
 
@@ -42,6 +43,7 @@ function getWorker() {
         if (!job || job.status !== 'pending') return;
         job.status = message.status;
         job.zoneProbabilities = message.zoneProbabilities || {};
+        if (job.status === 'complete') job.groups = null;
         job.updatedAt = Date.now();
         if (message.error) console.error('[ZoneProb] Výpočet selhal:', message.error);
         pruneJobs();
@@ -78,7 +80,13 @@ function requestZoneProbabilityCalculation(groups) {
     }
 
     pruneJobs();
-    jobs.set(jobId, { status: 'pending', updatedAt: Date.now(), zoneProbabilities: {} });
+    jobs.set(jobId, {
+        status: 'pending',
+        updatedAt: Date.now(),
+        zoneProbabilities: {},
+        groups: serializableGroups,
+        manualRetries: 0
+    });
     try {
         getWorker().postMessage({ jobId, groups: serializableGroups });
     } catch (error) {
@@ -103,7 +111,32 @@ function getZoneProbabilityJob(jobId) {
     };
 }
 
+function retryZoneProbabilityCalculation(jobId) {
+    pruneJobs();
+    const job = jobs.get(jobId);
+    if (!job) return null;
+    if (job.status !== 'failed') return { status: job.status, canRetry: true };
+    if (!Array.isArray(job.groups) || job.manualRetries >= MAX_MANUAL_RETRIES) {
+        return { status: 'failed', canRetry: false };
+    }
+
+    job.status = 'pending';
+    job.updatedAt = Date.now();
+    job.manualRetries++;
+    job.zoneProbabilities = {};
+    try {
+        getWorker().postMessage({ jobId, groups: job.groups });
+    } catch (error) {
+        job.status = 'failed';
+        job.updatedAt = Date.now();
+        console.error('[ZoneProb] Opakované spuštění výpočtu selhalo:', error.message);
+    }
+
+    return { status: job.status, canRetry: job.manualRetries < MAX_MANUAL_RETRIES };
+}
+
 module.exports = {
     requestZoneProbabilityCalculation,
-    getZoneProbabilityJob
+    getZoneProbabilityJob,
+    retryZoneProbabilityCalculation
 };

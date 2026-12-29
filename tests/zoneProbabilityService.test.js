@@ -3,7 +3,8 @@ const test = require('node:test');
 
 const {
     requestZoneProbabilityCalculation,
-    getZoneProbabilityJob
+    getZoneProbabilityJob,
+    retryZoneProbabilityCalculation
 } = require('../utils/zoneProbabilityService');
 const { calculateZoneProbabilities } = require('../utils/zoneProbability');
 
@@ -130,4 +131,37 @@ test('cascade neutral clinch removes relegation without hiding possible advancem
 
 test('unknown zone probability jobs are not exposed', () => {
     assert.equal(getZoneProbabilityJob('missing-job'), null);
+});
+
+test('failed zone probability jobs can be retried up to the configured limit', async () => {
+    const { jobId } = requestZoneProbabilityCalculation([{
+        group: 'invalid-input',
+        teams: null,
+        leagueObj: {},
+        matches: [],
+        season: 'retry-regression',
+        liga: 'Retry Test',
+        scores: {},
+        simulations: 1
+    }]);
+
+    const waitForFailure = async () => {
+        const deadline = Date.now() + 5000;
+        let job;
+        do {
+            await new Promise(resolve => setTimeout(resolve, 10));
+            job = getZoneProbabilityJob(jobId);
+        } while (job?.status === 'pending' && Date.now() < deadline);
+        assert.equal(job?.status, 'failed');
+    };
+
+    await waitForFailure();
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        const retry = retryZoneProbabilityCalculation(jobId);
+        assert.equal(retry.status, 'pending');
+        assert.equal(retry.canRetry, attempt < 3);
+        await waitForFailure();
+    }
+
+    assert.deepEqual(retryZoneProbabilityCalculation(jobId), { status: 'failed', canRetry: false });
 });

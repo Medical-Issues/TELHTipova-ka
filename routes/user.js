@@ -17,7 +17,7 @@ const { formatMatchScore, getMatchDecisionLabel, serializePlayedMatch } = requir
 const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, isVisibleFriendlyMatch } = require('../utils/matchType');
 const { getFriendlyMatchTip, getFriendlyMatchTipPoints, getFriendlyMatchTipLeaderboard } = require('../utils/friendlyMatchTips');
 const { resolveDefaultLeague } = require('../utils/upcomingDefaultLeague');
-const { getZoneProbabilityJob } = require('../utils/zoneProbabilityService');
+const { getZoneProbabilityJob, retryZoneProbabilityCalculation } = require('../utils/zoneProbabilityService');
 const { summarizePendingMatches } = require('../utils/pendingMatchSummary');
 const {
     getLeagueBrandingImageFilename,
@@ -6193,6 +6193,27 @@ router.get('/api/zone-probabilities/:jobId', requireLogin, (req, res) => {
 
     res.set('Cache-Control', 'private, no-store');
     res.json(job);
+});
+
+router.post('/api/zone-probabilities/:jobId/retry', requireLogin, (req, res) => {
+    const jobId = req.params.jobId;
+    if (typeof jobId !== 'string' || !/^[a-f0-9]{64}$/.test(jobId)) {
+        return res.status(400).json({ error: 'Neplatný identifikátor výpočtu.' });
+    }
+
+    const csrfToken = req.headers['x-csrf-token'] || req.body?._csrf;
+    if (!csrfToken || csrfToken !== req.session.csrfToken) {
+        return res.status(403).json({ error: 'Neplatný CSRF token.' });
+    }
+
+    const job = retryZoneProbabilityCalculation(jobId);
+    if (!job) return res.status(404).json({ error: 'Výpočet už není dostupný.' });
+    if (!job.canRetry && job.status === 'failed') {
+        return res.status(409).json({ status: job.status, canRetry: false, error: 'Výpočet opakovaně selhal. Obnov stránku a zkus to znovu.' });
+    }
+
+    res.set('Cache-Control', 'private, no-store');
+    res.status(202).json({ status: job.status });
 });
 
 router.get('/api/stats/teams', requireLogin, async (req, res) => {
