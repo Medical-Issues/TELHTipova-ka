@@ -27,8 +27,14 @@ function normalizeSeasonalThemeSettings(settings = {}, now = new Date()) {
     if (stored && typeof stored === 'object' && Object.hasOwn(stored, 'themeId')) {
         const schedule = normalizeSchedule(stored.schedule);
         const scheduleEnabled = stored.scheduleEnabled === true && Boolean(schedule);
+        const transitionThemeId = scheduleEnabled && schedule?.end
+            && themesById.has(stored.transitionThemeId)
+            && stored.transitionThemeId !== stored.themeId
+            ? stored.transitionThemeId
+            : '';
         return {
             themeId: themesById.has(stored.themeId) ? stored.themeId : '',
+            transitionThemeId,
             scheduleEnabled,
             schedule: scheduleEnabled ? schedule : { start: null, end: null }
         };
@@ -72,7 +78,7 @@ function normalizeSeasonalThemeSettings(settings = {}, now = new Date()) {
     }
 
     const scheduleEnabled = Boolean(schedule);
-    return { themeId, scheduleEnabled, schedule: schedule || { start: null, end: null } };
+    return { themeId, transitionThemeId: '', scheduleEnabled, schedule: schedule || { start: null, end: null } };
 }
 
 function getActiveSeasonalTheme(settings = {}, now = new Date()) {
@@ -90,6 +96,10 @@ function getActiveSeasonalTheme(settings = {}, now = new Date()) {
     if (afterStart && beforeEnd) {
         return { ...theme, source: 'schedule' };
     }
+    if (end && currentTime >= end && normalized.transitionThemeId) {
+        const transitionTheme = themesById.get(normalized.transitionThemeId);
+        return { ...transitionTheme, source: 'transition' };
+    }
     return null;
 }
 
@@ -100,8 +110,16 @@ function buildSeasonalThemeSettings(input = {}) {
     }
 
     const scheduleEnabled = input.scheduleEnabled === 'true';
-    if (!scheduleEnabled) return { themeId, scheduleEnabled: false, schedule: { start: null, end: null } };
+    if (!scheduleEnabled) return { themeId, transitionThemeId: '', scheduleEnabled: false, schedule: { start: null, end: null } };
     if (!themeId) throw new Error('Pro časovač nejprve vyberte vzhled.');
+
+    const transitionThemeId = typeof input.transitionThemeId === 'string' ? input.transitionThemeId : '';
+    if (transitionThemeId && !themesById.has(transitionThemeId)) {
+        throw new Error('Vyberte platný vzhled pro přechod.');
+    }
+    if (transitionThemeId && transitionThemeId === themeId) {
+        throw new Error('Vzhled po skončení časovače musí být jiný.');
+    }
 
     const startInput = typeof input.scheduleStart === 'string' ? input.scheduleStart.trim() : '';
     const endInput = typeof input.scheduleEnd === 'string' ? input.scheduleEnd.trim() : '';
@@ -114,8 +132,11 @@ function buildSeasonalThemeSettings(input = {}) {
     if (start && end && start >= end) {
         throw new Error('Čas vypnutí musí být po jeho začátku.');
     }
+    if (transitionThemeId && !end) {
+        throw new Error('Pro přechod na další vzhled vyplňte čas vypnutí.');
+    }
 
-    return { themeId, scheduleEnabled: true, schedule: { start, end } };
+    return { themeId, transitionThemeId, scheduleEnabled: true, schedule: { start, end } };
 }
 
 function escapeAttribute(value) {
@@ -138,6 +159,7 @@ function applySeasonalTheme(html, settings = {}, now = new Date()) {
     const schedule = normalized.scheduleEnabled && selectedTheme
         ? {
             className: selectedTheme.className,
+            transitionClass: themesById.get(normalized.transitionThemeId)?.className || '',
             start: normalized.schedule.start?.toISOString() || null,
             end: normalized.schedule.end?.toISOString() || null
         }
@@ -176,10 +198,11 @@ function applySeasonalTheme(html, settings = {}, now = new Date()) {
     if (!hasUserBody) return themedHtml;
 
     const scripts = [];
-    if (activeTheme?.id === 'christmas' || (schedule && selectedTheme?.id === 'christmas')) {
+    const themesToLoad = new Set([activeTheme?.id, selectedTheme?.id, normalized.transitionThemeId]);
+    if (themesToLoad.has('christmas')) {
         scripts.push('<script src="/js/christmas-effects.js" defer></script>');
     }
-    if (activeTheme?.id === 'new-year' || (schedule && selectedTheme?.id === 'new-year')) {
+    if (themesToLoad.has('new-year')) {
         scripts.push('<script src="/js/new-year-effects.js" defer></script>');
     }
     if (schedule) scripts.push('<script src="/js/seasonal-themes.js" defer></script>');

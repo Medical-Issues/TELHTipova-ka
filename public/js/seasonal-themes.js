@@ -28,7 +28,12 @@
         const scheduleActive = hasValidStart && hasValidEnd
             && (start === null || now >= start)
             && (end === null || now < end);
-        const activeClass = scheduleActive ? schedule.className : manualClass;
+        const transitionStarted = end !== null && Number.isFinite(end) && now >= end;
+        const activeClass = scheduleActive
+            ? schedule.className
+            : transitionStarted && schedule.transitionClass
+                ? schedule.transitionClass
+                : manualClass;
 
         themeClasses.forEach(theme => {
             if (theme.className) body.classList.toggle(theme.className, theme.className === activeClass);

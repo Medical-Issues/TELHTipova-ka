@@ -184,7 +184,7 @@ router.get('/', requireAdmin, async (req, res) => {
     const seasonalThemeSettings = normalizeSeasonalThemeSettings(settingsData);
     const activeSeasonalTheme = getActiveSeasonalTheme(settingsData);
     const activeSeasonalThemeStatus = activeSeasonalTheme
-        ? `${activeSeasonalTheme.icon} ${activeSeasonalTheme.label} · ${activeSeasonalTheme.source === 'schedule' ? 'podle časovače' : 'ručně'}`
+        ? `${activeSeasonalTheme.icon} ${activeSeasonalTheme.label} · ${activeSeasonalTheme.source === 'schedule' ? 'podle časovače' : activeSeasonalTheme.source === 'transition' ? 'po přechodu časovače' : 'ručně'}`
         : 'Žádný vzhled není právě aktivní';
 
     // OPRAVA: Filter teams and matches by selectedSeason (admin sezóna) - admin sees all teams from selected season (active and inactive)
@@ -342,7 +342,14 @@ router.get('/', requireAdmin, async (req, res) => {
                     <input type="datetime-local" name="scheduleEnd" value="${escapeHtml(formatSeasonalSchedule(seasonalThemeSettings.schedule.end))}">
                   </label>
                 </div>
-                <span class="setting-description">Stačí vyplnit zapnutí, vypnutí, nebo obojí. Bez zapnutí je vzhled aktivní ihned až do času vypnutí; bez vypnutí zůstane po zapnutí aktivní.</span>
+                <label class="seasonal-theme-transition-control">
+                  <span>Po skončení přepnout na (volitelné)</span>
+                  <select class="modern-select" name="transitionThemeId">
+                    <option value="" ${seasonalThemeSettings.transitionThemeId ? '' : 'selected'}>Bez vzhledu</option>
+                    ${SEASONAL_THEMES.map(theme => `<option value="${theme.id}" ${seasonalThemeSettings.transitionThemeId === theme.id ? 'selected' : ''} ${seasonalThemeSettings.themeId === theme.id ? 'disabled' : ''}>${theme.icon} ${escapeHtml(theme.label)}</option>`).join('')}
+                  </select>
+                </label>
+                <span class="setting-description">Stačí vyplnit zapnutí, vypnutí, nebo obojí. Bez zapnutí je vzhled aktivní ihned až do času vypnutí; po vypnutí lze přepnout na jiný vzhled. Bez vypnutí zůstane po zapnutí aktivní.</span>
               </div>
               <button type="submit" class="btn btn-primary">Uložit vzhled</button>
             </form>

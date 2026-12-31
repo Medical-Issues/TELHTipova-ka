@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
+    applySeasonalTheme,
     buildSeasonalThemeSettings,
     getActiveSeasonalTheme,
     normalizeSeasonalThemeSettings
@@ -56,6 +57,39 @@ test('one selected theme can be scheduled with either boundary or both', () => {
     }), /po jeho začátku/i);
 });
 
+test('a scheduled theme can transition to another theme at its end time', () => {
+    const settings = buildSeasonalThemeSettings({
+        themeId: 'christmas',
+        transitionThemeId: 'new-year',
+        scheduleEnabled: 'true',
+        scheduleStart: '2026-12-24T00:00',
+        scheduleEnd: '2026-12-31T23:00'
+    });
+    const storedSettings = { seasonalThemes: settings };
+
+    assert.equal(settings.transitionThemeId, 'new-year');
+    assert.equal(getActiveSeasonalTheme(storedSettings, new Date('2026-12-31T21:59:59.000Z')).id, 'christmas');
+    assert.equal(getActiveSeasonalTheme(storedSettings, new Date('2026-12-31T22:00:00.000Z')).id, 'new-year');
+    const transitionedPage = applySeasonalTheme('<body class="usersite"></body>', storedSettings, new Date('2026-12-31T22:00:00.000Z'));
+    assert.match(transitionedPage, /class="usersite new-year-theme"/);
+    assert.match(transitionedPage, /&quot;transitionClass&quot;:&quot;new-year-theme&quot;/);
+    assert.match(transitionedPage, /<script src="\/js\/new-year-effects\.js" defer><\/script>/);
+    assert.throws(() => buildSeasonalThemeSettings({
+        themeId: 'christmas',
+        transitionThemeId: 'christmas',
+        scheduleEnabled: 'true',
+        scheduleStart: '',
+        scheduleEnd: '2026-12-31T23:00'
+    }), /musí být jiný/i);
+    assert.throws(() => buildSeasonalThemeSettings({
+        themeId: 'christmas',
+        transitionThemeId: 'new-year',
+        scheduleEnabled: 'true',
+        scheduleStart: '2026-12-24T00:00',
+        scheduleEnd: ''
+    }), /čas vypnutí/i);
+});
+
 test('schedule boundaries activate and deactivate the chosen theme as configured', () => {
     const startsLater = { seasonalThemes: {
         themeId: 'new-year',
@@ -88,15 +122,19 @@ test('legacy theme settings are converted to a single compatible selection and s
 });
 
 test('admin has one compact theme selector and one optional timer', () => {
-    assert.match(adminRoutes, /action="\/admin\/settings\/seasonal-themes"/);
-    assert.match(adminRoutes, /name="themeId"/);
-    assert.match(adminRoutes, /name="scheduleEnabled"/);
-    assert.match(adminRoutes, /name="scheduleStart"/);
-    assert.match(adminRoutes, /name="scheduleEnd"/);
-    assert.equal((adminRoutes.match(/name="scheduleStart"/g) || []).length, 1);
-    assert.equal((adminRoutes.match(/name="scheduleEnd"/g) || []).length, 1);
+    const themeSettings = adminRoutes.match(/<!-- Sváteční vzhledy -->\s*<div class="setting-item theme-settings-item">([\s\S]*?)<!-- Vybraná sezóna -->/)?.[1];
+    assert.ok(themeSettings, 'seasonal theme controls should share one settings card');
+    assert.match(themeSettings, /action="\/admin\/settings\/seasonal-themes"/);
+    assert.match(themeSettings, /name="themeId"/);
+    assert.match(themeSettings, /name="scheduleEnabled"/);
+    assert.match(themeSettings, /name="scheduleStart"/);
+    assert.match(themeSettings, /name="scheduleEnd"/);
+    assert.match(themeSettings, /name="transitionThemeId"/);
+    assert.equal((themeSettings.match(/name="scheduleStart"/g) || []).length, 1);
+    assert.equal((themeSettings.match(/name="scheduleEnd"/g) || []).length, 1);
     assert.doesNotMatch(styles, /\.settings-card \.theme-settings-item\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/);
     assert.match(userRoutes, /applySeasonalTheme\(html, settings\)/);
     assert.match(browserScript, /seasonalThemeSchedule/);
     assert.match(browserScript, /classList\.toggle/);
+    assert.match(browserScript, /transitionClass/);
 });

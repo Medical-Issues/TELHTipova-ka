@@ -2068,6 +2068,7 @@ textarea { width: 100%; height: 120px; background: rgba(0, 0, 0, 0.6); color: #f
 }
 
 .settings-card .seasonal-theme-manual-control,
+.settings-card .seasonal-theme-transition-control,
 .settings-card .seasonal-theme-schedule-fields label {
     display: flex;
     flex-direction: column;
@@ -2077,6 +2078,12 @@ textarea { width: 100%; height: 120px; background: rgba(0, 0, 0, 0.6); color: #f
 .settings-card .seasonal-theme-manual-control {
     max-width: 420px;
     font-weight: 600;
+}
+
+.settings-card .seasonal-theme-transition-control {
+    max-width: 420px;
+    color: #bbb;
+    font-size: 0.88em;
 }
 
 .settings-card .seasonal-theme-timer {
