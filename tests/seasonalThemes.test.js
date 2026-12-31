@@ -13,6 +13,7 @@ const adminRoutes = fs.readFileSync(path.join(__dirname, '../routes/admin.js'), 
 const userRoutes = fs.readFileSync(path.join(__dirname, '../routes/user.js'), 'utf8');
 const browserScript = fs.readFileSync(path.join(__dirname, '../public/js/seasonal-themes.js'), 'utf8');
 const styles = fs.readFileSync(path.join(__dirname, '../public/css/styles.css'), 'utf8');
+const modernStyles = fs.readFileSync(path.join(__dirname, '../public/css/modern-design.css'), 'utf8');
 
 test('one selected theme can be scheduled with either boundary or both', () => {
     const startOnly = buildSeasonalThemeSettings({
@@ -88,6 +89,30 @@ test('a scheduled theme can transition to another theme at its end time', () => 
         scheduleStart: '2026-12-24T00:00',
         scheduleEnd: ''
     }), /čas vypnutí/i);
+});
+
+test('new-year theme adds the branded greeting while the standard image stays standalone', () => {
+    const page = applySeasonalTheme('<body class="usersite"><header></header><main></main></body>', {
+        seasonalThemes: { themeId: 'new-year', scheduleEnabled: false }
+    }, new Date('2026-12-31T12:00:00.000Z'));
+    const standardGreeting = fs.readFileSync(path.join(__dirname, '../public/images/new-year-greeting-standard.svg'), 'utf8');
+    const brandedGreeting = fs.readFileSync(path.join(__dirname, '../public/images/new-year-greeting-branded.svg'), 'utf8');
+    const christmasPage = applySeasonalTheme('<body class="usersite"><header></header><main></main></body>', {
+        seasonalThemes: { themeId: 'christmas', scheduleEnabled: false }
+    }, new Date('2026-12-31T12:00:00.000Z'));
+
+    assert.match(page, /<\/header><aside class="new-year-greeting-card"/);
+    assert.match(page, /class="new-year-greeting-logo" src="\/images\/logo\.png"/);
+    assert.match(page, /\/images\/new-year-greeting-branded\.svg/);
+    assert.doesNotMatch(page, /new-year-greeting-standard\.svg/);
+    assert.doesNotMatch(christmasPage, /new-year-greeting/);
+    assert.match(standardGreeting, /ŠŤASTNÝ<\/text>/);
+    assert.match(standardGreeting, />NOVÝ ROK<\/text>/);
+    assert.match(standardGreeting, /width="1080" height="1920" viewBox="0 0 1080 1920"/);
+    assert.doesNotMatch(standardGreeting, /TELH|TIPOVAČKA|branky|hokej/i);
+    assert.match(brandedGreeting, /TELH TIPOVAČKA/);
+    assert.match(brandedGreeting, /do branky/);
+    assert.match(modernStyles, /body\.usersite\.new-year-theme \.new-year-greeting-card\s*\{\s*display:\s*block/);
 });
 
 test('schedule boundaries activate and deactivate the chosen theme as configured', () => {

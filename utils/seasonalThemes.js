@@ -197,8 +197,14 @@ function applySeasonalTheme(html, settings = {}, now = new Date()) {
 
     if (!hasUserBody) return themedHtml;
 
-    const scripts = [];
     const themesToLoad = new Set([activeTheme?.id, selectedTheme?.id, normalized.transitionThemeId]);
+    let pageWithGreeting = themedHtml;
+    if (themesToLoad.has('new-year')) {
+        const greeting = '<aside class="new-year-greeting-card" aria-label="Novoroční přání"><img class="new-year-greeting-logo" src="/images/logo.png" alt=""><img class="new-year-greeting-image" src="/images/new-year-greeting-branded.svg" alt="TELH Tipovačka přeje šťastný nový rok 2027. Ať vám to padá do branky a tipy vycházejí."></aside>';
+        pageWithGreeting = pageWithGreeting.replace(/<\/header>/i, `</header>${greeting}`);
+    }
+
+    const scripts = [];
     if (themesToLoad.has('christmas')) {
         scripts.push('<script src="/js/christmas-effects.js" defer></script>');
     }
@@ -206,9 +212,9 @@ function applySeasonalTheme(html, settings = {}, now = new Date()) {
         scripts.push('<script src="/js/new-year-effects.js" defer></script>');
     }
     if (schedule) scripts.push('<script src="/js/seasonal-themes.js" defer></script>');
-    if (!scripts.length) return themedHtml;
+    if (!scripts.length) return pageWithGreeting;
 
-    return themedHtml.replace(/<\/body>/i, `${scripts.join('')}</body>`);
+    return pageWithGreeting.replace(/<\/body>/i, `${scripts.join('')}</body>`);
 }
 
 function formatSeasonalSchedule(value) {

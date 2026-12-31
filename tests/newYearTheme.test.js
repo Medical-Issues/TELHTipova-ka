@@ -44,7 +44,7 @@ test('new year theme is applied only to user pages and uses a reduced-motion-saf
 
     assert.equal(
         applySeasonalTheme(userPage, { seasonalThemes: { manualThemeId: 'new-year', schedules: {} } }),
-        '<body class="usersite new-year-theme" data-league-branding="true"><header></header><script src="/js/new-year-effects.js" defer></script></body>'
+        '<body class="usersite new-year-theme" data-league-branding="true"><header></header><aside class="new-year-greeting-card" aria-label="Novoroční přání"><img class="new-year-greeting-logo" src="/images/logo.png" alt=""><img class="new-year-greeting-image" src="/images/new-year-greeting-branded.svg" alt="TELH Tipovačka přeje šťastný nový rok 2027. Ať vám to padá do branky a tipy vycházejí."></aside><script src="/js/new-year-effects.js" defer></script></body>'
     );
     assert.equal(applySeasonalTheme(adminPage, { seasonalThemes: { manualThemeId: 'new-year', schedules: {} } }), adminPage);
     assert.match(styles, /body\.usersite\.new-year-theme\s*\{/);
