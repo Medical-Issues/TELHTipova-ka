@@ -2008,7 +2008,8 @@ textarea { width: 100%; height: 120px; background: rgba(0, 0, 0, 0.6); color: #f
 .settings-card .settings-grid {
     display: grid !important;
     grid-template-columns: 1fr 1fr !important;
-    grid-auto-rows: 1fr !important;
+    grid-auto-rows: auto !important;
+    align-items: stretch !important;
     gap: 25px !important;
     width: 100% !important;
     padding: 0 !important;

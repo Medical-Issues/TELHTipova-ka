@@ -69,6 +69,7 @@ const {
 } = require('../utils/leagueBranding');
 const { DECIDED_IN, formatMatchScore, getMatchDecision, getMatchPoints, normalizeResultForStorage, validateMatchResultInput } = require('../utils/matchDecision');
 const { getMatchEditTeamOptions } = require('../utils/matchEditPage');
+const { buildAdminMatchRedirect, hasExistingMatchResult } = require('../utils/adminMatchRedirect');
 const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, ensureFriendlyLeagueEnabled } = require('../utils/matchType');
 const { normalizeSubscriptions, getSubscriptionId, getSubscriptionLabel, findSubscriptionById, buildSubscriptionRemovalUpdate } = require('../utils/notificationSubscriptions');
 const { shouldSendNotification: shouldSendUserNotification } = require('../utils/notificationPreferences');
@@ -1306,6 +1307,7 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
     if (matchIndex === -1) return renderErrorHtml(res, "Tenhle zápas v rozpisu neexistuje – asi ho odpískali od stolu.", 404);
 
     const match = matches[matchIndex];
+    const shouldFocusMatch = hasExistingMatchResult(match);
     const liga = match.liga;
 
     // 1. Zjistíme staré hodnoty PŘED úpravou
@@ -1571,7 +1573,7 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
     }
 
     await logAdminAction(req.session.user, "ÚPRAVA_ZÁPASU", `Upraven zápas ID: ${matchId} (Liga: ${match.liga})`, 'match', matchId, req);
-    res.redirect(`/admin?liga=${encodeURIComponent(match.liga)}&season=${encodeURIComponent(match.season)}#match-${matchId}`);
+    res.redirect(buildAdminMatchRedirect(match, shouldFocusMatch));
 });
 
 router.get('/new/match', requireAdmin, async (req, res) => {
@@ -2504,6 +2506,7 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
     if (matchIndex === -1) return renderErrorHtml(res, "Tenhle zápas v rozpisu neexistuje – asi ho odpískali od stolu.", 404);
 
     const match = matches[matchIndex];
+    const shouldFocusMatch = hasExistingMatchResult(match);
     const liga = match.liga;
 
     // 1. Zjistíme staré hodnoty PŘED úpravou
@@ -2725,7 +2728,7 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
         console.error("Chyba při přepočtech, nebyla odeslána sezóna nebo liga", err);
     }
     await logAdminAction(req.session.user, "ÚPRAVA_ZÁPASU", `Upraven zápas ID: ${matchId} (Liga: ${match.liga})`, 'match', matchId, req);
-    res.redirect(`/admin?liga=${encodeURIComponent(match.liga)}&season=${encodeURIComponent(match.season)}#match-${matchId}`);
+    res.redirect(buildAdminMatchRedirect(match, shouldFocusMatch));
 });
 
 router.post('/teams/edit/:id', express.urlencoded({ extended: true }), requireAdmin, upload.single('logo'), async (req, res) => {
