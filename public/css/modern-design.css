@@ -11199,25 +11199,20 @@ body.usersite.christmas-theme {
     background-attachment: fixed;
 }
 
-body.usersite.christmas-theme::after {
+body.usersite .christmas-effects-canvas {
+    display: none;
+}
+
+body.usersite.christmas-theme .christmas-effects-canvas {
     position: fixed;
     z-index: 999;
     inset: 0;
-    background-image:
-        radial-gradient(2px 2px at 24px 32px, rgba(255, 255, 255, 0.78) 98%, transparent),
-        radial-gradient(1.5px 1.5px at 104px 76px, rgba(207, 234, 255, 0.72) 98%, transparent),
-        radial-gradient(2.5px 2.5px at 66px 142px, rgba(255, 255, 255, 0.58) 98%, transparent);
-    background-size: 180px 220px, 260px 300px, 320px 360px;
-    content: "";
-    opacity: 0.42;
+    display: block;
+    width: 100%;
+    height: 100%;
+    opacity: 0.72;
+    mix-blend-mode: screen;
     pointer-events: none;
-    animation: christmas-snowfall 24s linear infinite;
-}
-
-@keyframes christmas-snowfall {
-    to {
-        background-position: 45px 220px, 0 300px, 90px 360px;
-    }
 }
 
 body.usersite.christmas-theme .app-header {
@@ -11296,6 +11291,98 @@ body.usersite.christmas-theme .section-title svg {
     body.usersite.christmas-theme::after,
     body.usersite.christmas-theme .app-header::before {
         animation: none;
+    }
+}
+
+body.usersite.new-year-theme {
+    --new-year-gold: #f0c96b;
+    --new-year-violet: #8065c8;
+    background:
+        radial-gradient(ellipse at 12% 4%, rgba(128, 101, 200, 0.18), transparent 34rem),
+        radial-gradient(ellipse at 88% 78%, rgba(240, 201, 107, 0.11), transparent 38rem),
+        radial-gradient(ellipse at 12% 0%, color-mix(in srgb, var(--league-primary) 8%, transparent), transparent 48%),
+        radial-gradient(ellipse at 92% 84%, color-mix(in srgb, var(--league-accent) 4%, transparent), transparent 40%),
+        linear-gradient(145deg, #121423 0%, var(--bg-base) 58%, #171725 100%);
+    background-attachment: fixed;
+}
+
+body.usersite.new-year-theme .new-year-effects-canvas {
+    position: fixed;
+    z-index: 999;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0.78;
+    mix-blend-mode: screen;
+    pointer-events: none;
+}
+
+body.usersite.new-year-theme .app-header {
+    background:
+        radial-gradient(ellipse at 10% 0%, rgba(128, 101, 200, 0.22), transparent 28rem),
+        radial-gradient(ellipse at 90% 0%, rgba(240, 201, 107, 0.14), transparent 28rem),
+        rgba(18, 20, 35, 0.97);
+    border-bottom-color: color-mix(in srgb, var(--new-year-violet) 45%, var(--border-subtle));
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.28), 0 0 30px rgba(128, 101, 200, 0.12);
+}
+
+body.usersite.new-year-theme .app-header::before {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 3px;
+    background: linear-gradient(90deg, transparent, var(--new-year-violet), var(--new-year-gold), #f6f0dc, var(--new-year-violet), transparent);
+    content: "";
+    opacity: 0.9;
+}
+
+body.usersite.new-year-theme .app-header::after {
+    position: absolute;
+    right: 0;
+    bottom: -4px;
+    left: 0;
+    height: 7px;
+    background: radial-gradient(ellipse at 50% 0%, rgba(240, 201, 107, 0.7) 0 38%, transparent 72%) 0 0 / 96px 7px repeat-x;
+    content: "";
+    opacity: 0.7;
+    pointer-events: none;
+}
+
+body.usersite.new-year-theme .brand-title::after {
+    margin-left: 6px;
+    color: var(--new-year-gold);
+    content: "✦";
+    font-size: 0.72em;
+    text-shadow: 0 0 12px rgba(240, 201, 107, 0.65);
+}
+
+body.usersite.new-year-theme .nav-pills .nav-pill.active {
+    background: linear-gradient(120deg, rgba(128, 101, 200, 0.88), rgba(160, 125, 68, 0.84));
+    box-shadow: inset 0 0 0 1px rgba(240, 201, 107, 0.26), 0 3px 14px rgba(128, 101, 200, 0.18);
+}
+
+body.usersite.new-year-theme .dashboard-section,
+body.usersite.new-year-theme .matches-container,
+body.usersite.new-year-theme .history-container,
+body.usersite.new-year-theme .exporter-card,
+body.usersite.new-year-theme .stats-card {
+    border-color: color-mix(in srgb, var(--new-year-violet) 22%, var(--border-subtle));
+    box-shadow: var(--shadow-card), 0 0 22px rgba(128, 101, 200, 0.06);
+}
+
+body.usersite.new-year-theme .section-header {
+    border-bottom-color: color-mix(in srgb, var(--new-year-gold) 28%, var(--border-subtle));
+}
+
+body.usersite.new-year-theme .section-title svg {
+    color: var(--primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    body.usersite.christmas-theme .christmas-effects-canvas,
+    body.usersite.new-year-theme .new-year-effects-canvas {
+        display: none;
     }
 }
 

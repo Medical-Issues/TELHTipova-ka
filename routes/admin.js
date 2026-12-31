@@ -75,6 +75,13 @@ const { shouldSendNotification: shouldSendUserNotification } = require('../utils
 const { hasVerifiedEmail, isEmailVerificationExempt, isValidPassword } = require('../utils/accountSecurity');
 const { getBulkMatchSelection } = require('../utils/bulkMatchSelection');
 const { resolveDefaultLeague } = require('../utils/upcomingDefaultLeague');
+const {
+    SEASONAL_THEMES,
+    buildSeasonalThemeSettings,
+    formatSeasonalSchedule,
+    getActiveSeasonalTheme,
+    normalizeSeasonalThemeSettings
+} = require('../utils/seasonalThemes');
 
 const leagueLogoUpload = multer({
     storage: multer.memoryStorage(),
@@ -174,7 +181,11 @@ router.get('/', requireAdmin, async (req, res) => {
 
     let clinchMode = 'strict';
     if (settingsData && settingsData.clinchMode) clinchMode = settingsData.clinchMode;
-    const christmasThemeEnabled = settingsData?.christmasThemeEnabled === true;
+    const seasonalThemeSettings = normalizeSeasonalThemeSettings(settingsData);
+    const activeSeasonalTheme = getActiveSeasonalTheme(settingsData);
+    const activeSeasonalThemeStatus = activeSeasonalTheme
+        ? `${activeSeasonalTheme.icon} ${activeSeasonalTheme.label} · ${activeSeasonalTheme.source === 'schedule' ? 'podle časovače' : 'ručně'}`
+        : 'Žádný vzhled není právě aktivní';
 
     // OPRAVA: Filter teams and matches by selectedSeason (admin sezóna) - admin sees all teams from selected season (active and inactive)
     const teamsFromCurrentSeason = teams.filter(t => t.season === selectedSeason);
@@ -301,18 +312,39 @@ router.get('/', requireAdmin, async (req, res) => {
             </button>
           </div>
 
-          <!-- Vánoční vzhled -->
-          <div class="setting-item">
+          <!-- Sváteční vzhledy -->
+          <div class="setting-item theme-settings-item">
             <div class="setting-info">
-              <label class="setting-label">🎄 Vánoční vzhled</label>
-              <span class="setting-description">Vzhled uživatelské části je nyní ${christmasThemeEnabled ? 'zapnutý' : 'vypnutý'}.</span>
+              <label class="setting-label">🎨 Sezónní vzhledy</label>
+              <span class="setting-description">Právě aktivní: ${escapeHtml(activeSeasonalThemeStatus)}.</span>
             </div>
-            <form method="POST" action="/admin/settings/christmas-theme">
+            <form method="POST" action="/admin/settings/seasonal-themes" class="seasonal-themes-form">
               <input type="hidden" name="_csrf" value="${escapeHtml(req.session.csrfToken || '')}">
-              <input type="hidden" name="enabled" value="${christmasThemeEnabled ? 'false' : 'true'}">
-              <button type="submit" class="btn ${christmasThemeEnabled ? 'btn-danger' : 'btn-success'} btn-lg">
-                ${christmasThemeEnabled ? 'Vypnout vánoční vzhled' : 'Zapnout vánoční vzhled'}
-              </button>
+              <label class="seasonal-theme-manual-control">
+                <span>Vzhled</span>
+                <select class="modern-select" name="themeId">
+                  <option value="" ${seasonalThemeSettings.themeId ? '' : 'selected'}>Bez vzhledu</option>
+                  ${SEASONAL_THEMES.map(theme => `<option value="${theme.id}" ${seasonalThemeSettings.themeId === theme.id ? 'selected' : ''}>${theme.icon} ${escapeHtml(theme.label)}</option>`).join('')}
+                </select>
+              </label>
+              <div class="seasonal-theme-timer">
+                <label class="seasonal-theme-timer-toggle">
+                  <input type="checkbox" name="scheduleEnabled" value="true" ${seasonalThemeSettings.scheduleEnabled ? 'checked' : ''}>
+                  <span>Použít časovač</span>
+                </label>
+                <div class="seasonal-theme-schedule-fields">
+                  <label>
+                    <span>Zapnout od (český čas, volitelné)</span>
+                    <input type="datetime-local" name="scheduleStart" value="${escapeHtml(formatSeasonalSchedule(seasonalThemeSettings.schedule.start))}">
+                  </label>
+                  <label>
+                    <span>Vypnout v (český čas, volitelné)</span>
+                    <input type="datetime-local" name="scheduleEnd" value="${escapeHtml(formatSeasonalSchedule(seasonalThemeSettings.schedule.end))}">
+                  </label>
+                </div>
+                <span class="setting-description">Stačí vyplnit zapnutí, vypnutí, nebo obojí. Bez zapnutí je vzhled aktivní ihned až do času vypnutí; bez vypnutí zůstane po zapnutí aktivní.</span>
+              </div>
+              <button type="submit" class="btn btn-primary">Uložit vzhled</button>
             </form>
           </div>
           
@@ -9313,29 +9345,44 @@ router.post('/users/email-requirement', express.urlencoded({ extended: true }), 
     res.redirect('/admin/users?emailRequirementSaved=1');
 });
 
-router.post('/settings/christmas-theme', express.urlencoded({ extended: true }), requireAdmin, async (req, res) => {
+router.post('/settings/seasonal-themes', express.urlencoded({ extended: true }), requireAdmin, async (req, res) => {
     if (!req.body._csrf || req.body._csrf !== req.session.csrfToken) {
         return res.status(403).send('Neplatný CSRF token.');
     }
-    if (req.body.enabled !== 'true' && req.body.enabled !== 'false') {
-        return res.status(400).send('Neplatná hodnota vánočního vzhledu.');
+
+    let seasonalThemes;
+    try {
+        seasonalThemes = buildSeasonalThemeSettings(req.body);
+    } catch (error) {
+        return res.status(400).send(escapeHtml(error.message));
     }
 
-    const christmasThemeEnabled = req.body.enabled === 'true';
     try {
         const collection = await Settings.getCollection();
-        await collection.updateOne({}, { $set: { christmasThemeEnabled, updatedAt: new Date() } }, { upsert: true });
+        await collection.updateOne({}, {
+            $set: {
+                seasonalThemes,
+                updatedAt: new Date()
+            },
+            $unset: {
+                christmasThemeEnabled: '',
+                newYearThemeEnabled: '',
+                newYearThemeScheduleEnabled: '',
+                newYearThemeScheduleStart: '',
+                newYearThemeScheduleEnd: ''
+            }
+        }, { upsert: true });
         await logAdminAction(
             req.session.user,
-            'ZMĚNA_VÁNOČNÍHO_VZHLEDU',
-            `Vánoční vzhled ${christmasThemeEnabled ? 'zapnut' : 'vypnut'}`,
+            'ZMĚNA_SEZÓNNÍCH_VZHLEDŮ',
+            `Motiv: ${seasonalThemes.themeId || 'žádný'}, časovač: ${seasonalThemes.scheduleEnabled ? 'zapnutý' : 'vypnutý'}`,
             'admin',
             null,
             req
         );
     } catch (error) {
-        console.error('Nastavení vánočního vzhledu se nepodařilo uložit:', error);
-        return res.status(500).send('Nastavení se nepodařilo uložit. Zkuste to prosím znovu.');
+        console.error('Nastavení sezónních vzhledů se nepodařilo uložit:', error);
+        return res.status(500).send('Nastavení vzhledů se nepodařilo uložit. Zkuste to prosím znovu.');
     }
     res.redirect('/admin');
 });
