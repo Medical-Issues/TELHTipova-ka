@@ -77,6 +77,11 @@ const { hasVerifiedEmail, isEmailVerificationExempt, isValidPassword } = require
 const { getBulkMatchSelection } = require('../utils/bulkMatchSelection');
 const { resolveDefaultLeague } = require('../utils/upcomingDefaultLeague');
 const {
+    countCompletedRegularSeasonMatches,
+    getRegularSeasonFinishMode,
+    isRegularSeasonFinished
+} = require('../utils/regularSeasonCompletion');
+const {
     SEASONAL_THEMES,
     buildSeasonalThemeSettings,
     formatSeasonalSchedule,
@@ -1332,8 +1337,15 @@ router.post('/edit/:id', express.urlencoded({ extended: true }), requireAdmin, a
         delete match.bo;
     }
 
-    if (match.isPlayoff && req.body.bo && !isNaN(parseInt(req.body.bo))) {
-        match.bo = parseInt(req.body.bo);
+    if (match.isPlayoff) {
+        const requestedBo = req.body.bo === undefined || req.body.bo === '' ? 1 : Number(req.body.bo);
+        const currentBo = Number(match.bo);
+        const standardOptions = [1, 3, 5, 7, 9];
+        const isExistingLegacyOption = Number.isInteger(currentBo) && currentBo >= 1 && currentBo <= 9 && requestedBo === currentBo;
+        if (!standardOptions.includes(requestedBo) && !isExistingLegacyOption) {
+            return res.status(400).send('Vyberte platný formát playoff: samostatný zápas nebo BO3, BO5, BO7 či BO9.');
+        }
+        match.bo = requestedBo;
     } else {
         delete match.bo;
     }
@@ -1795,18 +1807,19 @@ router.get('/new/match', requireAdmin, async (req, res) => {
                 </label>
                 <div class="admin-checkbox-field">
                     <label>
-                        Playoff série
+                        Playoff zápas
                         <input type="checkbox" name="isPlayoff" id="isPlayoff" onchange="toggleBOOptions()" />
                     </label>
                     <div style="display: none; flex-direction: column; align-items: center" id="boOptions">
-                            Typ série (BO)
+                            <label for="bo">Formát playoff zápasu</label>
                             <select class="league-select" name="bo" id="bo">
-                                <option value="1">BO1</option>
-                                <option value="3">BO3</option>
-                                <option value="5">BO5</option>
-                                <option value="7">BO7</option>
-                                <option value="9">BO9</option>
+                                <option value="1">1 zápas · samostatné utkání (nejde o sérii)</option>
+                                <option value="3">Série BO3 · nejvýše 3 zápasy, do 2 výher</option>
+                                <option value="5">Série BO5 · nejvýše 5 zápasů, do 3 výher</option>
+                                <option value="7">Série BO7 · nejvýše 7 zápasů, do 4 výher</option>
+                                <option value="9">Série BO9 · nejvýše 9 zápasů, do 5 výher</option>
                             </select>
+                            <small>Samostatný zápas se zadává jako jeden výsledek; série skládá výsledky jednotlivých utkání.</small>
                     </div>
                     <label class="admin-checkbox-field">
                     Manuálně uzamčeno pro tipování
@@ -1848,6 +1861,11 @@ router.post('/new/match', express.urlencoded({ extended: true }), requireAdmin, 
     const isFriendlyBool = isFriendly === 'on';
     const isBarazBool = !isFriendlyBool && isBaraz === 'on';
     const finalLiga = (isBarazBool && matchLiga) ? matchLiga : defaultLiga;
+    const isPlayoffMatch = !isFriendlyBool && isPlayoff === 'on';
+    const playoffBO = bo === undefined || bo === '' ? 1 : Number(bo);
+    if (isPlayoffMatch && ![1, 3, 5, 7, 9].includes(playoffBO)) {
+        return res.status(400).send('Vyberte platný formát playoff: samostatný zápas nebo BO3, BO5, BO7 či BO9.');
+    }
 
     const maxId = matches.reduce((max, m) => Math.max(max, m.id), 0);
     const newMatch = {
@@ -1858,15 +1876,13 @@ router.post('/new/match', express.urlencoded({ extended: true }), requireAdmin, 
         liga: finalLiga,
         season,
         isFriendly: isFriendlyBool,
-        isPlayoff: !isFriendlyBool && isPlayoff === 'on',
+        isPlayoff: isPlayoffMatch,
         isBaraz: isBarazBool,
         locked: locked === 'on'
     };
     // ... zbytek kódu zůstává stejný ...
 
-    if (newMatch.isPlayoff && bo) {
-        newMatch.bo = parseInt(bo);
-    }
+    if (newMatch.isPlayoff) newMatch.bo = playoffBO;
 
     matches.push(newMatch);
     await notif.notifyNewMatches();
@@ -2118,6 +2134,20 @@ router.get('/edit/:id', requireAdmin, async (req, res) => {
         .join('');
     const adminListHref = `/admin?liga=${encodeURIComponent(match.liga || '')}&season=${encodeURIComponent(match.season || '')}#match-${match.id}`;
 
+    const playoffBoChoices = [
+        { value: 1, label: '1 zápas · samostatné utkání (nejde o sérii)' },
+        { value: 3, label: 'Série BO3 · nejvýše 3 zápasy, do 2 výher' },
+        { value: 5, label: 'Série BO5 · nejvýše 5 zápasů, do 3 výher' },
+        { value: 7, label: 'Série BO7 · nejvýše 7 zápasů, do 4 výher' },
+        { value: 9, label: 'Série BO9 · nejvýše 9 zápasů, do 5 výher' }
+    ];
+    const currentBo = Number(match.bo);
+    const selectedBo = Number.isInteger(currentBo) && currentBo >= 1 && currentBo <= 9 ? currentBo : 1;
+    const currentBoIsLegacy = Number.isInteger(currentBo) && currentBo >= 1 && currentBo <= 9 &&
+        !playoffBoChoices.some(choice => choice.value === currentBo);
+    const legacyBoOption = currentBoIsLegacy
+        ? `<option value="${selectedBo}" selected>Dosavadní délka série BO${selectedBo} (nestandardní)</option>`
+        : '';
     const isSeries = match.isPlayoff && match.bo > 1;
     const matchInputs = `<section id="series-score-fields" class="match-edit-card" ${isSeries ? '' : 'hidden'} aria-labelledby="series-heading">
       <div class="match-edit-card-heading"><div><h2 id="series-heading">Jednotlivá utkání série</h2><p>Výsledek celé série se po uložení dopočítá automaticky.</p></div></div>
@@ -2416,8 +2446,12 @@ router.get('/edit/:id', requireAdmin, async (req, res) => {
         </label>
       </div>
       <div id="boField" class="match-edit-inline-field" ${match.isPlayoff ? '' : 'hidden'}>
-        <label class="match-edit-field" for="bo">Počet zápasů série (max. 9)
-          <input class="match-edit-control" type="number" id="bo" name="bo" min="1" max="9" value="${match.bo ?? ''}" inputmode="numeric">
+        <label class="match-edit-field" for="bo">Formát playoff zápasu
+          <select class="match-edit-control" id="bo" name="bo" required>
+            ${legacyBoOption}
+            ${playoffBoChoices.map(choice => `<option value="${choice.value}" ${choice.value === selectedBo ? 'selected' : ''}>${choice.label}</option>`).join('')}
+          </select>
+          <small>1 = samostatný zápas bez série. BO3/5/7/9 ukládá jednotlivá utkání a sérii ukončí po potřebném počtu výher.</small>
         </label>
       </div>
     </section>
@@ -5298,6 +5332,7 @@ router.post('/standings', express.urlencoded({ extended: true }), requireAdmin, 
 router.get('/leagues/manage', requireAdmin, async (req, res) => {
     const allSeasonData = await Leagues.findAll();
     const selectedSeason = await ChosenSeason.findAll();
+    const allMatches = await Matches.findAll();
 
     // 1. Načtení statusů z MongoDB
     let statusData = await LeagueStatus.findAll();
@@ -5370,13 +5405,20 @@ router.get('/leagues/manage', requireAdmin, async (req, res) => {
         <ul class="admin-league-list">
             ${seasonLeagues.length ? seasonLeagues.map((l, lIndex) => {
         // Načtení dat ligy
-        let isFinished = false;
-        let lockedStatus = false;
+        const leagueStatus = statusData[selectedSeason]?.[l.name] || {};
+        const finishMode = getRegularSeasonFinishMode(leagueStatus);
+        const completedMatchCount = countCompletedRegularSeasonMatches(allMatches, {
+            season: selectedSeason,
+            liga: l.name
+        });
+        const requiredMatchCount = Number(l.maxMatches) || 0;
+        const isFinished = isRegularSeasonFinished(leagueStatus, allMatches, {
+            season: selectedSeason,
+            liga: l.name,
+            maxMatches: requiredMatchCount
+        });
         const globalLockTimer = l.tableTipsLockDateTime || '';
-        if (statusData[selectedSeason] && statusData[selectedSeason][l.name]) {
-            isFinished = statusData[selectedSeason][l.name].regularSeasonFinished;
-            lockedStatus = statusData[selectedSeason][l.name].tableTipsLocked;
-        }
+        const lockedStatus = leagueStatus.tableTipsLocked;
 
         const isGloballyLocked = (lockedStatus === true);
         const statusStyle = isFinished ? "color: green; font-weight: bold;" : "color: orange;";
@@ -5483,7 +5525,7 @@ router.get('/leagues/manage', requireAdmin, async (req, res) => {
                         <button class="action-btn edit-btn" type="submit" style="margin-left: auto;">Uložit změny</button>
                     </form>
 
-                    <div class="admin-league-actions" style="display: flex; gap: 15px; width: 100%; align-items: center; justify-content: flex-end; margin-top: 5px;">
+                    <div class="admin-league-actions" style="display: flex; flex-wrap: wrap; gap: 15px; width: 100%; align-items: center; justify-content: flex-end; margin-top: 5px;">
                         <form method="POST" action="/admin/toggle-table-tips-lock" style="display:inline-flex;">
                             <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
                             <input type="hidden" name="season" value="${selectedSeason}">
@@ -5503,14 +5545,19 @@ router.get('/leagues/manage', requireAdmin, async (req, res) => {
                             <button type="submit" style="font-size: 0.7em; padding: 2px 5px;">Čas Vše</button>
                         </form>
 
-                        <form method="POST" action="/admin/toggle-regular-season" style="display:inline-flex;">
+                        <form method="POST" action="/admin/toggle-regular-season" style="display:inline-flex; align-items:center; gap:8px;">
                             <input type="hidden" name="_csrf" value="${req.session.csrfToken || ''}">
                             <input type="hidden" name="season" value="${selectedSeason}">
                             <input type="hidden" name="liga" value="${l.name}">
-                            <label style="cursor: pointer; display: flex; align-items: center; gap: 5px; ${statusStyle}">
-                                <input type="checkbox" name="finished" value="true" ${isFinished ? 'checked' : ''} onchange="this.form.submit()">
-                                ${isFinished ? 'Body Aktivní' : 'Body Neaktivní'}
+                            <label style="display:flex; align-items:center; gap:6px; ${statusStyle}">
+                                Konec základní části
+                                <select name="finishMode" class="league-select" aria-label="Konec základní části ${escapeHtml(l.name)}" onchange="this.form.submit()">
+                                    <option value="auto" ${finishMode === 'auto' ? 'selected' : ''}>Automaticky</option>
+                                    <option value="finished" ${finishMode === 'finished' ? 'selected' : ''}>Ručně: dokončeno</option>
+                                    <option value="inProgress" ${finishMode === 'inProgress' ? 'selected' : ''}>Ručně: probíhá</option>
+                                </select>
                             </label>
+                            <small title="V automatickém režimu se základní část ukončí po dosažení nastaveného limitu odehraných zápasů.">${completedMatchCount} / ${requiredMatchCount || '—'} zápasů · ${isFinished ? 'ukončeno' : 'probíhá'}</small>
                         </form>
 
                         <form method="POST" action="/admin/leagues/delete" style="display:inline;">
@@ -5790,7 +5837,16 @@ router.post("/toggle-regular-season", express.urlencoded({ extended: true }), re
     if (req.session.role !== "admin") return renderErrorHtml(res, "Na tohle nemáš trenérskou licenci ani práva, táhni od kormidla.", 403);
 
     const { season, liga } = req.body;
-    const isFinishedNow = req.body.finished === 'true'; // Pokud je checkbox zaškrtnutý
+    let finishMode = req.body.finishMode;
+    if (!['auto', 'finished', 'inProgress'].includes(finishMode)) {
+        if (finishMode !== undefined) return res.status(400).send('Vyberte platný režim ukončení základní části.');
+        finishMode = req.body.finished === 'true' ? 'finished' : 'inProgress';
+    }
+
+    const allSeasonData = await Leagues.findAll();
+    const league = allSeasonData?.[season]?.leagues?.find(item => item.name === liga);
+    if (!league) return res.status(400).send('Liga pro vybranou sezónu neexistuje.');
+    const matches = await Matches.findAll();
 
     // Načtení z MongoDB
     let statusData = await LeagueStatus.findAll();
@@ -5798,14 +5854,20 @@ router.post("/toggle-regular-season", express.urlencoded({ extended: true }), re
 
     if (!statusData[season]) statusData[season] = {};
 
+    const previousStatus = statusData[season][liga] || {};
+    const finishOptions = { season, liga, maxMatches: league.maxMatches };
+
     // Získáme předchozí stav, abychom věděli, jestli se něco změnilo
-    const wasFinishedBefore = statusData[season][liga]?.regularSeasonFinished === true;
+    const wasFinishedBefore = isRegularSeasonFinished(previousStatus, matches, finishOptions);
 
     // Uložíme nový stav
     statusData[season][liga] = {
-        ...statusData[season][liga], // Zachováme ostatní klíče (např. zámky)
-        regularSeasonFinished: isFinishedNow
+        ...previousStatus,
+        regularSeasonFinishMode: finishMode,
+        regularSeasonFinished: finishMode === 'finished' || (finishMode === 'auto' &&
+            isRegularSeasonFinished({ regularSeasonFinishMode: 'auto' }, matches, finishOptions))
     };
+    const isFinishedNow = isRegularSeasonFinished(statusData[season][liga], matches, finishOptions);
 
     // Uložení do MongoDB
     await LeagueStatus.replaceAll(statusData);
@@ -5837,7 +5899,7 @@ router.post("/toggle-regular-season", express.urlencoded({ extended: true }), re
         
         await notif.notifyLeagueEnd(liga, winnerTeam);
     }
-    await logAdminAction(req.session.user, "ZÁKLADNÍ_ČÁST", `Změněn stav základní části pro ${liga} (${season}) na: ${req.body.isFinished === 'on' ? 'DOKONČENO' : 'PROBÍHÁ'}`, 'admin', null, req);
+    await logAdminAction(req.session.user, "ZÁKLADNÍ_ČÁST", `Změněn režim základní části pro ${liga} (${season}) na: ${finishMode} (${isFinishedNow ? 'dokončeno' : 'probíhá'})`, 'admin', null, req);
     res.redirect('/admin');
 });
 

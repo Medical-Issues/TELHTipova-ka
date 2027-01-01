@@ -12,6 +12,7 @@ const { Users, Matches, TableTips, ChosenSeason, Players, Settings, Teams, Faq, 
 const { buildStatisticsBoard } = require('../utils/statisticsBoard');
 const { getStandingsCriteria, rankTeams } = require('../utils/standings');
 const { calculateTeamMatchStats } = require('../utils/teamMatchStats');
+const { isRegularSeasonFinished: calculateRegularSeasonFinished } = require('../utils/regularSeasonCompletion');
 const { buildTeamStatisticsOverview, buildTeamStatisticsDetail } = require('../utils/teamStatistics');
 const { formatMatchScore, getMatchDecisionLabel, serializePlayedMatch } = require('../utils/matchDecision');
 const { FRIENDLY_LEAGUE_NAME, isFriendlyMatch, isVisibleFriendlyMatch } = require('../utils/matchType');
@@ -76,6 +77,11 @@ function isTransferEnabledForSeason(transferLeagues, season, leagueName) {
 
 function buildTeamStandingsPositions(teams, matches, season, liga, leagueObj, bonusesBySeason, statusData) {
     const calculated = calculateTeamMatchStats(matches, teams, { season, liga });
+    const regularSeasonFinished = calculateRegularSeasonFinished(statusData?.[season]?.[liga] || {}, matches, {
+        season,
+        liga,
+        maxMatches: leagueObj?.maxMatches
+    });
     const leagueBonuses = bonusesBySeason?.[season]?.[liga] || {};
     const scoredTeams = teams.map(team => {
         const stats = calculated[String(team.id)] || {};
@@ -107,7 +113,7 @@ function buildTeamStandingsPositions(teams, matches, season, liga, leagueObj, bo
     for (const group of groups.values()) {
         let criteria;
         try {
-            const stage = statusData?.[season]?.[liga]?.regularSeasonFinished ? 'group' : 'groupInProgress';
+            const stage = regularSeasonFinished ? 'group' : 'groupInProgress';
             criteria = getStandingsCriteria(leagueObj || {}, stage);
         } catch (error) {
             criteria = getStandingsCriteria({}, 'group');

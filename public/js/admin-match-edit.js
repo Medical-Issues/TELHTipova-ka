@@ -222,7 +222,7 @@
     isBaraz.addEventListener('change', toggleBarazLigaEdit);
     matchLeague?.addEventListener('change', updateTeamOptions);
     isPlayoff.addEventListener('change', toggleBOInput);
-    boInput.addEventListener('input', toggleBOInput);
+    boInput.addEventListener('change', toggleBOInput);
     byId('decidedIn').addEventListener('change', toggleShootoutScores);
     for (const field of form.querySelectorAll('input, select')) {
         field.addEventListener('input', () => {

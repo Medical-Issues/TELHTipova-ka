@@ -26,6 +26,7 @@ const { resolveDefaultLeague } = require('./upcomingDefaultLeague');
 const { filterActiveTeamsForSeason } = require('./seasonTeams');
 const { hasVerifiedEmail, isEmailVerificationExempt } = require('./accountSecurity');
 const { isEmailRequired } = require('./emailRequirement');
+const { isRegularSeasonFinished: calculateRegularSeasonFinished } = require('./regularSeasonCompletion');
 
 async function hasVerifiedEmailSession(req) {
     if (typeof req.session.emailVerified !== 'boolean') {
@@ -1194,8 +1195,13 @@ async function prepareDashboardData(req, isHistory = false, isImageExporter = fa
     let isTipsLocked = false;
     try {
         const statusData = await getLeagueStatusData();
-        isRegularSeasonFinished = statusData?.[selectedSeason]?.[selectedLiga]?.regularSeasonFinished || false;
-        isTipsLocked = statusData?.[selectedSeason]?.[selectedLiga]?.tableTipsLocked || false;
+        const leagueStatus = statusData?.[selectedSeason]?.[selectedLiga] || {};
+        isRegularSeasonFinished = calculateRegularSeasonFinished(leagueStatus, matches, {
+            season: selectedSeason,
+            liga: selectedLigaValue,
+            maxMatches: leagueObj.maxMatches
+        });
+        isTipsLocked = leagueStatus.tableTipsLocked || false;
     } catch (e) {}
 
     // 4. Výpočet bodů a bonusů
