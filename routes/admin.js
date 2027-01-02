@@ -47,7 +47,8 @@ const {
     renderPlayoffAdminPage,
     listSlots,
     resolveNameIds,
-    refreshStandingsStats
+    refreshStandingsStats,
+    upgradeLegacySemifinalSeedingWithStatus
 } = require('../utils/playoffEditor');
 const { createLocalSnapshot, listAvailableSnapshots, restoreFromLocalSnapshot, backupToGitHub } = require('../utils/backupService');
 const escapeHtml = require('escape-html');
@@ -2940,6 +2941,8 @@ router.get('/playoff', requireAdmin, async (req, res) => {
     // Zjistíme formát vybrané ligy
     const leagueObj = leagues.find(l => l.name === selectedLeague);
     const playoffFormat = leagueObj?.playoffFormat || 'none';
+    const allTemplates = await PlayoffTemplates.findAll() || {};
+    const currentTemplate = await upgradeAndPersistPlayoffTemplate(allTemplates, playoffFormat);
 
     const [matches, teams, teamBonusData] = await Promise.all([
         Matches.findAll(),
@@ -2980,13 +2983,11 @@ router.get('/playoff', requireAdmin, async (req, res) => {
         }
     }
 
-    const allTemplates = await PlayoffTemplates.findAll() || {};
-    const currentTemplate = playoffFormat !== 'none' ? (allTemplates[playoffFormat] || null) : null;
     const storedPlayoffSlots = playoffData[selectedSeason]?.[selectedLeague] || {};
     const hasRankedAssignments = currentTemplate &&
         Object.entries(currentTemplate.rules || {}).some(([slotId, sides]) =>
             ['home', 'away'].some(side => {
-                if (!['place', 'fromEnd'].includes(sides?.[side]?.type)) return false;
+                if (!['place', 'fromEnd', 'seed', 'seedLoser'].includes(sides?.[side]?.type)) return false;
                 const suffix = side === 'home' ? 't1' : 't2';
                 return String(storedPlayoffSlots[slotId] || '').startsWith('series-') ||
                     Boolean(storedPlayoffSlots[`${slotId}_${suffix}id`] || storedPlayoffSlots[`${slotId}_${suffix}`]);
@@ -3321,13 +3322,14 @@ router.post('/playoff/fill', express.urlencoded({ extended: true }), requireAdmi
         if (!bundle.template || !bundle.formatKey) {
             return redirectPlayoff(res, league, { ok: 'Nejdřív vyber formát pavouka.' });
         }
-        bundle.templates[bundle.formatKey] = prepareTemplate(bundle.template, bundle.positionConfig);
-        await PlayoffTemplates.replaceAll(bundle.templates);
         const outcome = await applyPlayoffRules(season, league, { dryRun: false });
         const created = outcome.created || 0;
         const filled = outcome.filled || 0;
+        const reassigned = outcome.reassigned || 0;
+        const conflicts = outcome.conflicts || 0;
         await logAdminAction(req.session.user, 'PLAYOFF_DOPLNENI', `Doplnění playoff ${league} (${season}): sérií ${created}, stran ${filled}`, 'playoff', league, req);
-        return redirectPlayoff(res, league, { ok: `Doplněno. Nových nebo připojených sérií: ${created}. Doplněných stran: ${filled}.` });
+        const warning = conflicts ? ` ${conflicts} odehraných nebo uzamčených sérií čeká na ruční vyřešení.` : '';
+        return redirectPlayoff(res, league, { ok: `Doplněno. Nových nebo připojených sérií: ${created}. Přepojených starých sérií: ${reassigned}. Doplněných stran: ${filled}.${warning}` });
     } catch (error) {
         console.error('Chyba při doplnění playoff:', error);
         return renderErrorHtml(res, 'Doplnění do tabulky selhalo: ' + error.message, 500);
@@ -3428,7 +3430,7 @@ router.post('/playoff/auto-generate', express.urlencoded({ extended: true }), re
         }
 
         const playoffFormat = leagueObj.playoffFormat || 'none';
-        const template = allTemplates[playoffFormat];
+        const template = await upgradeAndPersistPlayoffTemplate(allTemplates, playoffFormat);
         if (!template) {
             return res.status(400).send('Liga nemá definovaný formát playoff.');
         }
@@ -4521,6 +4523,7 @@ async function loadLeaguePlayoffBundle(season, league) {
     const leagueObj = leagues.find(item => item.name === league) || null;
     const formatKey = playoffFormatKey(leagueObj);
     const templates = allTemplates || {};
+    const template = await upgradeAndPersistPlayoffTemplate(templates, formatKey);
     const seasonTeams = refreshStandingsStats(
         (allTeams || []).filter(team => team.active === true && team.season === season),
         allMatches || [],
@@ -4530,7 +4533,7 @@ async function loadLeaguePlayoffBundle(season, league) {
     return {
         allSeasonData: allSeasonData || {},
         templates,
-        template: formatKey ? (templates[formatKey] || null) : null,
+        template,
         formatKey,
         leagueObj,
         matches: allMatches || [],
@@ -4541,6 +4544,19 @@ async function loadLeaguePlayoffBundle(season, league) {
         savedSlots: playoffData?.[season]?.[league] || {},
         positionConfig: statusData?.[season]?.[league]?.playoffPositionConfig || ''
     };
+}
+
+async function upgradeAndPersistPlayoffTemplate(templates, formatKey) {
+    if (!formatKey || formatKey === 'none') return null;
+    const result = upgradeLegacySemifinalSeedingWithStatus(
+        templates[formatKey] || null
+    );
+    if (result.template) templates[formatKey] = result.template;
+    if (result.upgraded) {
+        const saved = await PlayoffTemplates.updateOne({}, { [formatKey]: result.template }, { upsert: true });
+        if (!saved) console.error(`Chyba při uložení modernizované šablony playoff ${formatKey}.`);
+    }
+    return result.template;
 }
 
 async function assignLeagueFormat(season, league, formatKey) {
@@ -4634,6 +4650,7 @@ async function applyPlayoffRules(season, league, options = {}) {
     const lines = planPlayoffFill({
         template: bundle.template,
         positionConfig: bundle.positionConfig,
+        season,
         savedSlots,
         teams: bundle.teams,
         teamsByGroup,
@@ -4644,7 +4661,16 @@ async function applyPlayoffRules(season, league, options = {}) {
         matches: seasonMatches,
         onlySlot: options.onlySlot || ''
     });
-    if (options.dryRun) return { handled: true, lines, created: 0, filled: 0 };
+    if (options.dryRun) {
+        return {
+            handled: true,
+            lines,
+            created: 0,
+            filled: 0,
+            reassigned: 0,
+            conflicts: lines.filter(line => line.action === 'conflict').length
+        };
+    }
 
     const allMatches = bundle.matches;
     let maxId = allMatches.reduce((max, match) => Math.max(max, Number(match.id) || 0), 0);
@@ -4652,14 +4678,9 @@ async function applyPlayoffRules(season, league, options = {}) {
     let slotsChanged = false;
     let created = 0;
     let filled = 0;
-    const writeSide = (slotId, suffix, id, name, teamLeague) => {
-        savedSlots[`${slotId}_${suffix}id`] = String(id);
-        savedSlots[`${slotId}_${suffix}`] = name || '';
-        if (teamLeague) savedSlots[`${slotId}_${suffix}league`] = teamLeague;
-        slotsChanged = true;
-    };
-
-    lines.forEach(line => {
+    let reassigned = 0;
+    let conflicts = 0;
+    const clearSideAssignments = line => {
         (line.clearSides || []).forEach(side => {
             const suffix = side === 'home' ? 't1' : 't2';
             [suffix, `${suffix}id`, `${suffix}league`].forEach(part => {
@@ -4667,20 +4688,75 @@ async function applyPlayoffRules(season, league, options = {}) {
             });
             slotsChanged = true;
         });
+    };
+    const writeSide = (slotId, suffix, id, name, teamLeague) => {
+        savedSlots[`${slotId}_${suffix}id`] = String(id);
+        savedSlots[`${slotId}_${suffix}`] = name || '';
+        if (teamLeague) savedSlots[`${slotId}_${suffix}league`] = teamLeague;
+        else delete savedSlots[`${slotId}_${suffix}league`];
+        slotsChanged = true;
+    };
+
+    for (const line of lines) {
+        if (line.action === 'conflict') {
+            conflicts += 1;
+            continue;
+        }
+        if (line.action !== 'reassign') clearSideAssignments(line);
         if (line.action === 'clear-stale') {
             delete savedSlots[line.slotId];
             slotsChanged = true;
-            return;
+            continue;
         }
         if (line.action === 'fill' && Array.isArray(line.fills)) {
             line.fills.forEach(side => writeSide(line.slotId, side.side === 'home' ? 't1' : 't2', side.id, side.name, side.league));
             if (line.fills.length) filled += 1;
-            return;
+            continue;
         }
-        if (line.action !== 'create') return;
+        if (line.action === 'reassign') {
+            const homeId = Number(line.homeId);
+            const awayId = Number(line.awayId);
+            const matchId = Number(line.matchId);
+            const linkedMatch = allMatches.find(match =>
+                Number(match.id) === matchId &&
+                match.season === season &&
+                match.liga === league &&
+                match.isPlayoff
+            );
+            if (!linkedMatch || linkedMatch.locked === true || hasExistingMatchResult(linkedMatch)) {
+                conflicts += 1;
+                continue;
+            }
+            const updated = await Matches.updateOne({
+                id: linkedMatch.id,
+                result: null,
+                locked: { $ne: true },
+                $nor: [{
+                    playedMatches: {
+                        $elemMatch: {
+                            scoreHome: { $ne: null },
+                            scoreAway: { $ne: null }
+                        }
+                    }
+                }]
+            }, { homeTeamId: homeId, awayTeamId: awayId });
+            if (!updated) {
+                conflicts += 1;
+                continue;
+            }
+            clearSideAssignments(line);
+            linkedMatch.homeTeamId = homeId;
+            linkedMatch.awayTeamId = awayId;
+            savedSlots[line.slotId] = `series-${linkedMatch.id}`;
+            writeSide(line.slotId, 't1', homeId, line.homeName, line.homeLeague);
+            writeSide(line.slotId, 't2', awayId, line.awayName, line.awayLeague);
+            reassigned += 1;
+            continue;
+        }
+        if (line.action !== 'create') continue;
         const homeId = Number(line.homeId);
         const awayId = Number(line.awayId);
-        if (!homeId || !awayId || homeId === awayId) return;
+        if (!homeId || !awayId || homeId === awayId) continue;
         const existing = allMatches.find(match =>
             match.season === season &&
             match.liga === league &&
@@ -4713,11 +4789,11 @@ async function applyPlayoffRules(season, league, options = {}) {
         writeSide(line.slotId, 't1', homeId, line.homeName, line.homeLeague);
         writeSide(line.slotId, 't2', awayId, line.awayName, line.awayLeague);
         created += 1;
-    });
+    }
 
     if (matchesChanged) await Matches.replaceAll(allMatches);
     if (slotsChanged) await writePlayoffSlots(bundle.playoffData, season, league, savedSlots);
-    return { handled: true, lines, created, filled };
+    return { handled: true, lines, created, filled, reassigned, conflicts };
 }
 
 // ==========================================

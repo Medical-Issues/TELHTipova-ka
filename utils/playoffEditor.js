@@ -6,6 +6,7 @@
 const { renderPlayoffBracket, ruleLabel } = require('./playoffBracket');
 const { getStandingsCriteria, rankTeams } = require('./standings');
 const { calculateTeamMatchStats } = require('./teamMatchStats');
+const { hasExistingMatchResult } = require('./adminMatchRedirect');
 
 function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -302,6 +303,47 @@ function importTemplate(raw, fallbackLabel) {
     return prepareTemplate(parsed);
 }
 
+function upgradeLegacySemifinalSeeding(template) {
+    return upgradeLegacySemifinalSeedingWithStatus(template).template;
+}
+
+function upgradeLegacySemifinalSeedingWithStatus(template) {
+    if (!template) return { template: null, upgraded: false };
+    const next = prepareTemplate(template);
+    const quarterfinals = next.columns[0];
+    const semifinals = next.columns[1];
+    if (!/čtvrtfinále/i.test(String(quarterfinals?.title || '')) ||
+        !/semifinále/i.test(String(semifinals?.title || '')) ||
+        quarterfinals.slots.length !== 4 ||
+        semifinals.slots.length !== 2 ||
+        !['qf1', 'qf2', 'qf3', 'qf4'].every((slotId, index) => quarterfinals.slots[index] === slotId) ||
+        !['sf1', 'sf2'].every((slotId, index) => semifinals.slots[index] === slotId)) {
+        return { template: next, upgraded: false };
+    }
+
+    const sameRule = (rule, expected) => rule?.type === expected.type &&
+        (expected.type !== 'winner' || rule.of === expected.of) &&
+        (expected.type !== 'place' || (Number(rule.place) === expected.place && String(rule.group || '') === expected.group));
+    const isLegacySemiBracket = sameRule(next.rules.sf1?.home, { type: 'winner', of: 'qf1' }) &&
+        sameRule(next.rules.sf1?.away, { type: 'winner', of: 'qf2' }) &&
+        sameRule(next.rules.sf2?.home, { type: 'winner', of: 'qf3' }) &&
+        sameRule(next.rules.sf2?.away, { type: 'winner', of: 'qf4' });
+    const quarterfinalLayouts = [
+        [[1, '', 8, ''], [2, '', 7, ''], [3, '', 6, ''], [4, '', 5, '']],
+        [[1, 'A', 4, 'B'], [2, 'A', 3, 'B'], [3, 'A', 2, 'B'], [4, 'A', 1, 'B']]
+    ];
+    const isKnownPresetLayout = quarterfinalLayouts.some(layout => layout.every(([homePlace, homeGroup, awayPlace, awayGroup], index) => {
+        const rules = next.rules[quarterfinals.slots[index]];
+        return sameRule(rules?.home, { type: 'place', place: homePlace, group: homeGroup }) &&
+            sameRule(rules?.away, { type: 'place', place: awayPlace, group: awayGroup });
+    }));
+    if (!isLegacySemiBracket || !isKnownPresetLayout) return { template: next, upgraded: false };
+
+    next.rules.sf1 = pair(seededWinner(1, 'highest'), seededWinner(1, 'lowest'));
+    next.rules.sf2 = pair(seededWinner(2, 'highest'), seededWinner(2, 'lowest'));
+    return { template: syncTemplate(next), upgraded: true };
+}
+
 function presetCatalog() {
     return [
         { id: 'top4', label: '4 týmy', detail: '1–4 a 2–3, pak finále a zápas o 3. místo.' },
@@ -322,6 +364,10 @@ function place(placeNumber, group) {
 
 function winner(of) {
     return { type: 'winner', of };
+}
+
+function seededWinner(rank, order) {
+    return { type: 'seed', rank, order };
 }
 
 function seededLoser(rank, order) {
@@ -363,8 +409,8 @@ function presetTemplate(id, label) {
             qf2: pair(place(2), place(7)),
             qf3: pair(place(3), place(6)),
             qf4: pair(place(4), place(5)),
-            sf1: pair(winner('qf1'), winner('qf2')),
-            sf2: pair(winner('qf3'), winner('qf4')),
+            sf1: pair(seededWinner(1, 'highest'), seededWinner(1, 'lowest')),
+            sf2: pair(seededWinner(2, 'highest'), seededWinner(2, 'lowest')),
             fin: pair(winner('sf1'), winner('sf2')),
             third: pair(seededLoser(1, 'highest'), seededLoser(1, 'lowest'))
         };
@@ -400,8 +446,8 @@ function presetTemplate(id, label) {
             qf2: pair(place(2, 'A'), place(3, 'B')),
             qf3: pair(place(3, 'A'), place(2, 'B')),
             qf4: pair(place(4, 'A'), place(1, 'B')),
-            sf1: pair(winner('qf1'), winner('qf2')),
-            sf2: pair(winner('qf3'), winner('qf4')),
+            sf1: pair(seededWinner(1, 'highest'), seededWinner(1, 'lowest')),
+            sf2: pair(seededWinner(2, 'highest'), seededWinner(2, 'lowest')),
             fin: pair(winner('sf1'), winner('sf2'))
         };
     } else if (id === 'groups') {
@@ -542,6 +588,42 @@ function teamSeed(team, teamsByGroup) {
     return { rank: 999, group: 'Z' };
 }
 
+function rankSeededWinners(teams, teamsByGroup, season) {
+    const readStat = (team, key) => {
+        const value = Number(team?.stats?.[season]?.[key]);
+        return Number.isFinite(value) ? value : 0;
+    };
+    const readSeeding = team => {
+        const value = Number(team?.stats?.[season]?.seeding);
+        return Number.isInteger(value) && value > 0 ? value : null;
+    };
+
+    return teams.slice().sort((a, b) => {
+        const seedA = teamSeed(a, teamsByGroup);
+        const seedB = teamSeed(b, teamsByGroup);
+        if (seedA.rank !== seedB.rank) return seedA.rank - seedB.rank;
+
+        const pointsDifference = readStat(b, 'points') - readStat(a, 'points');
+        if (pointsDifference) return pointsDifference;
+        const goalDifference = (readStat(b, 'gf') - readStat(b, 'ga')) - (readStat(a, 'gf') - readStat(a, 'ga'));
+        if (goalDifference) return goalDifference;
+        const goalsDifference = readStat(b, 'gf') - readStat(a, 'gf');
+        if (goalsDifference) return goalsDifference;
+
+        const seedingA = readSeeding(a);
+        const seedingB = readSeeding(b);
+        if (seedingA !== seedingB) {
+            if (seedingA === null) return 1;
+            if (seedingB === null) return -1;
+            return seedingA - seedingB;
+        }
+
+        return seedA.group.localeCompare(seedB.group) ||
+            String(a.name || '').localeCompare(String(b.name || '')) ||
+            (Number(a.id) - Number(b.id));
+    });
+}
+
 function resolveRule(rule, context) {
     if (!rule || rule.type === 'empty') return { state: 'empty', label: 'Bez pravidla' };
     const label = ruleLabel(rule);
@@ -605,13 +687,16 @@ function resolveRule(rule, context) {
             if (!team) return { state: 'wait', label };
             candidates.push(team);
         }
-        const sorted = candidates.slice().sort((a, b) => {
-            const seedA = teamSeed(a, context.teamsByGroup);
-            const seedB = teamSeed(b, context.teamsByGroup);
-            const direction = rule.order === 'lowest' ? -1 : 1;
-            if (seedA.rank !== seedB.rank) return (seedA.rank - seedB.rank) * direction;
-            return seedA.group.localeCompare(seedB.group) * direction;
-        });
+        const sorted = rule.type === 'seed'
+            ? rankSeededWinners(candidates, context.teamsByGroup, context.season)
+            : candidates.slice().sort((a, b) => {
+                const seedA = teamSeed(a, context.teamsByGroup);
+                const seedB = teamSeed(b, context.teamsByGroup);
+                const direction = rule.order === 'lowest' ? -1 : 1;
+                if (seedA.rank !== seedB.rank) return (seedA.rank - seedB.rank) * direction;
+                return seedA.group.localeCompare(seedB.group) * direction;
+            });
+        if (rule.type === 'seed' && rule.order === 'lowest') sorted.reverse();
         const team = sorted[(Number(rule.rank) || 1) - 1];
         if (!team) return { state: 'wait', label };
         return { state: 'ready', team, label: team.name };
@@ -635,6 +720,7 @@ function planPlayoffFill(input) {
         const context = {
             template,
             slot,
+            season: input.season || '',
             leagueName: input.leagueName || '',
             teamsByGroup: input.teamsByGroup || {},
             tables: input.tables || {},
@@ -659,7 +745,7 @@ function planPlayoffFill(input) {
             { side: 'away', rule: awayRule, resolved: away, suffix: 't2' }
         ]
             .filter(({ rule, resolved, suffix }) => {
-                if (!['place', 'fromEnd'].includes(rule?.type)) return false;
+                if (!['place', 'fromEnd', 'seed', 'seedLoser'].includes(rule?.type)) return false;
                 const storedId = savedSlots[`${slot.id}_${suffix}id`];
                 const storedName = savedSlots[`${slot.id}_${suffix}`];
                 if ((storedId === undefined || storedId === null || storedId === '') && !storedName) return false;
@@ -673,10 +759,10 @@ function planPlayoffFill(input) {
             .map(({ side }) => side);
 
         if (seriesKey && String(seriesKey).startsWith('series-')) {
-            const usesRankedPositions = [homeRule, awayRule].some(rule =>
-                ['place', 'fromEnd'].includes(rule?.type)
+            const usesRankedRules = [homeRule, awayRule].some(rule =>
+                ['place', 'fromEnd', 'seed', 'seedLoser'].includes(rule?.type)
             );
-            if (!usesRankedPositions) {
+            if (!usesRankedRules) {
                 lines.push({ slotId: slot.id, action: 'keep', message: `${slot.id.toUpperCase()}: série už je připojená.` });
                 return;
             }
@@ -686,34 +772,31 @@ function planPlayoffFill(input) {
             const teamIds = linkedMatch
                 ? new Set([Number(linkedMatch.homeTeamId), Number(linkedMatch.awayTeamId)])
                 : new Set();
-            const expectedRankedIds = [
-                { rule: homeRule, resolved: home },
-                { rule: awayRule, resolved: away }
-            ]
-                .filter(({ rule }) => ['place', 'fromEnd'].includes(rule?.type))
-                .map(({ resolved }) => resolved.state === 'ready' ? Number(resolved.team.id) : 0);
-            const rulesMatchCurrentTeams = [
-                { rule: homeRule, resolved: home },
-                { rule: awayRule, resolved: away }
-            ].every(({ rule, resolved }) => {
-                if (!['place', 'fromEnd'].includes(rule?.type)) return true;
-                return resolved.state === 'ready' && teamIds.has(Number(resolved.team.id));
-            });
+            const currentTeamsMatch = home.state === 'ready' &&
+                away.state === 'ready' &&
+                Number(home.team.id) !== Number(away.team.id) &&
+                teamIds.has(Number(home.team.id)) &&
+                teamIds.has(Number(away.team.id));
 
-            if (linkedMatch &&
-                rulesMatchCurrentTeams &&
-                expectedRankedIds.length > 0 &&
-                expectedRankedIds.every(id => id > 0) &&
-                new Set(expectedRankedIds).size === expectedRankedIds.length &&
-                expectedRankedIds.every(id => teamIds.has(id))) {
+            if (linkedMatch && currentTeamsMatch) {
                 lines.push({ slotId: slot.id, action: 'keep', message: `${slot.id.toUpperCase()}: série už odpovídá uzamčeným pozicím.` });
+                return;
+            }
+
+            if (linkedMatch && (linkedMatch.locked === true || hasExistingMatchResult(linkedMatch))) {
+                lines.push({
+                    slotId: slot.id,
+                    action: 'conflict',
+                    message: `${slot.id.toUpperCase()}: odehraná nebo uzamčená série zůstává beze změny; nové nasazení vyžaduje ruční vyřešení.`
+                });
                 return;
             }
 
             if (home.state === 'ready' && away.state === 'ready' && Number(home.team.id) !== Number(away.team.id)) {
                 lines.push({
                     slotId: slot.id,
-                    action: 'create',
+                    action: linkedMatch ? 'reassign' : 'create',
+                    matchId: linkedMatch?.id,
                     homeId: home.team.id,
                     awayId: away.team.id,
                     homeName: home.team.name,
@@ -722,14 +805,20 @@ function planPlayoffFill(input) {
                     awayLeague: away.team.liga || '',
                     replaceStale: true,
                     clearSides,
-                    message: `${slot.id.toUpperCase()}: stará série neodpovídá uzamčeným pozicím; přiřadí se ${home.team.name} proti ${away.team.name}.`
+                    message: `${slot.id.toUpperCase()}: stará série neodpovídá aktuálnímu nasazení; ${linkedMatch ? 'přepojí se' : 'vytvoří se'} ${home.team.name} proti ${away.team.name}.`
+                });
+            } else if (linkedMatch) {
+                lines.push({
+                    slotId: slot.id,
+                    action: 'wait',
+                    message: `${slot.id.toUpperCase()}: stará série zůstává připojená, dokud nebude nové nasazení jisté.`
                 });
             } else {
                 lines.push({
                     slotId: slot.id,
                     action: 'clear-stale',
                     clearSides,
-                    message: `${slot.id.toUpperCase()}: staré přiřazení se odpojí; série čeká na uzamčení přesných pozic.`
+                    message: `${slot.id.toUpperCase()}: staré přiřazení se odpojí; čeká se na jisté pořadí týmů.`
                 });
             }
             return;
@@ -898,6 +987,7 @@ function zoneFacesForBracket(input) {
         const context = {
             template,
             slot,
+            season: input.season || '',
             leagueName: input.leagueName || '',
             teamsByGroup: input.teamsByGroup || {},
             tables: input.tables || {},
@@ -1010,6 +1100,7 @@ function collectZonePreview(input) {
     return zoneFacesForBracket({
         template,
         positionConfig: input.positionConfig,
+        season,
         savedSlots: input.savedSlots || {},
         teams: input.teamsInLeague || input.teams || [],
         teamsByGroup: standing.teamsByGroup,
@@ -1339,7 +1430,7 @@ function renderPlayoffAdminPage(data) {
 
     return `
     <section class="pb-admin-preview">
-        <p class="pb-admin-note">Klikni na zápas a nastav, odkud bere týmy. Místo může být i z jiné ligy, ze základní části nebo z jejího playoff. Týmy se v pavouku zobrazí až po uzamčení přesné pozice; pouhé jisté umístění v oblasti nestačí. Série vznikne jen tehdy, když jsou uzamčení oba různí soupeři. Seed se zapíše, až je dohrané celé předchozí kolo. Samo při otevření stránky se nic nezakládá.</p>
+        <p class="pb-admin-note">Klikni na zápas a nastav, odkud bere týmy. Místo může být i z jiné ligy, ze základní části nebo z jejího playoff. Týmy se v pavouku zobrazí až po uzamčení přesné pozice; pouhé jisté umístění v oblasti nestačí. Série vznikne jen tehdy, když jsou uzamčení oba různí soupeři. Seed vítězů předchozího kola se řadí společně podle umístění ve skupině, bodů, rozdílu skóre, vstřelených gólů a seeding; použije se až po odehrání celého předchozího kola. Samo při otevření stránky se nic nezakládá.</p>
         ${data.notice ? `<p class="pb-notice">${escapeHtml(data.notice)}</p>` : ''}
         ${shared}
         ${unresolvedNote}
@@ -1362,6 +1453,8 @@ module.exports = {
     importTemplate,
     presetTemplate,
     presetCatalog,
+    upgradeLegacySemifinalSeeding,
+    upgradeLegacySemifinalSeedingWithStatus,
     planPlayoffFill,
     playoffRanking,
     refreshStandingsStats,

@@ -137,7 +137,7 @@ class MongoDataAccess {
         try {
             const collection = await this.getCollection();
             const result = await collection.updateOne(query, { $set: update }, options);
-            if (result.matchedCount > 0) {
+            if (result.matchedCount > 0 || result.upsertedCount > 0) {
                 return await this.findOne(query);
             }
             return null;
